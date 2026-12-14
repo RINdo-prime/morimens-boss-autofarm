@@ -1,0 +1,283 @@
+{
+  "boss_slots": [
+    {
+      "slot_id": 1,
+      "card_x": [
+        0.02,
+        0.23
+      ],
+      "title_y": [
+        0.2,
+        0.28
+      ],
+      "status_y": [
+        0.52,
+        0.64
+      ],
+      "count_y": [
+        0.575,
+        0.635
+      ],
+      "click_point": {
+        "x": 0.125,
+        "y": 0.43
+      }
+    },
+    {
+      "slot_id": 2,
+      "card_x": [
+        0.243,
+        0.453
+      ],
+      "title_y": [
+        0.2,
+        0.28
+      ],
+      "status_y": [
+        0.52,
+        0.64
+      ],
+      "count_y": [
+        0.575,
+        0.635
+      ],
+      "click_point": {
+        "x": 0.348,
+        "y": 0.43
+      }
+    },
+    {
+      "slot_id": 3,
+      "card_x": [
+        0.467,
+        0.677
+      ],
+      "title_y": [
+        0.2,
+        0.28
+      ],
+      "status_y": [
+        0.52,
+        0.64
+      ],
+      "count_y": [
+        0.575,
+        0.635
+      ],
+      "click_point": {
+        "x": 0.572,
+        "y": 0.43
+      }
+    },
+    {
+      "slot_id": 4,
+      "card_x": [
+        0.695,
+        0.955
+      ],
+      "title_y": [
+        0.2,
+        0.28
+      ],
+      "status_y": [
+        0.52,
+        0.64
+      ],
+      "count_y": [
+        0.575,
+        0.635
+      ],
+      "click_point": {
+        "x": 0.825,
+        "y": 0.43
+      }
+    }
+  ],
+  "templates": {
+    "hub_anchor": {
+      "name": "hub_anchor",
+      "filename": "hub_anchor.png",
+      "ref_width": 2560,
+      "ref_height": 1440,
+      "search_roi": {
+        "x1": 0.0,
+        "y1": 0.0,
+        "x2": 0.22414062499999998,
+        "y2": 0.18972222222222224
+      },
+      "threshold": 0.82,
+      "color_check": false,
+      "max_color_diff": 28.0,
+      "click_point": null
+    },
+    "boss_enter_btn": {
+      "name": "boss_enter_btn",
+      "filename": "boss_enter_btn.png",
+      "ref_width": 2560,
+      "ref_height": 1440,
+      "search_roi": {
+        "x1": 0.67390625,
+        "y1": 0.7338888888888889,
+        "x2": 1.0,
+        "y2": 1.0
+      },
+      "threshold": 0.82,
+      "color_check": false,
+      "max_color_diff": 28.0,
+      "click_point": null
+    },
+    "support_slot_btn": {
+      "name": "support_slot_btn",
+      "filename": "support_slot_btn.png",
+      "ref_width": 2560,
+      "ref_height": 1440,
+      "search_roi": {
+        "x1": 0.771953125,
+        "y1": 0.32,
+        "x2": 1.0,
+        "y2": 0.6084722222222222
+      },
+      "threshold": 0.82,
+      "color_check": false,
+      "max_color_diff": 28.0,
+      "click_point": null
+    },
+    "support_confirm_btn": {
+      "name": "support_confirm_btn",
+      "filename": "support_confirm_btn.png",
+      "ref_width": 2560,
+      "ref_height": 1440,
+      "search_roi": {
+        "x1": 0.660234375,
+        "y1": 0.7831944444444445,
+        "x2": 1.0,
+        "y2": 1.0
+      },
+      "threshold": 0.82,
+      "color_check": true,
+      "max_color_diff": 22.0,
+      "click_point": null
+    },
+    "duplicate_wheel_confirm_btn": {
+      "name": "duplicate_wheel_confirm_btn",
+      "filename": "duplicate_wheel_confirm_btn.png",
+      "ref_width": 2560,
+      "ref_height": 1440,
+      "search_roi": {
+        "x1": 0.47195312500000003,
+        "y1": 0.5470833333333334,
+        "x2": 0.8378125,
+        "y2": 0.809861111111111
+      },
+      "threshold": 0.82,
+      "color_check": false,
+      "max_color_diff": 28.0,
+      "click_point": null
+    },
+    "support_refresh_btn": {
+      "name": "support_refresh_btn",
+      "filename": "support_refresh_btn.png",
+      "ref_width": 2560,
+      "ref_height": 1440,
+      "search_roi": {
+        "x1": 0.44773437499999996,
+        "y1": 0.7915277777777778,
+        "x2": 0.79640625,
+        "y2": 1.0
+      },
+      "threshold": 0.82,
+      "color_check": false,
+      "max_color_diff": 28.0,
+      "click_point": null
+    },
+    "start_battle_btn": {
+      "name": "start_battle_btn",
+      "filename": "start_battle_btn.png",
+      "ref_width": 2560,
+      "ref_height": 1440,
+      "search_roi": {
+        "x1": 0.6825,
+        "y1": 0.7797222222222223,
+        "x2": 1.0,
+        "y2": 1.0
+      },
+      "threshold": 0.84,
+      "color_check": true,
+      "max_color_diff": 20.0,
+      "click_point": null
+    },
+    "auto_off": {
+      "name": "auto_off",
+      "filename": "auto_off.png",
+      "ref_width": 2560,
+      "ref_height": 1440,
+      "search_roi": {
+        "x1": 0.0,
+        "y1": 0.5831944444444445,
+        "x2": 0.123359375,
+        "y2": 0.8063888888888888
+      },
+      "threshold": 0.8,
+      "color_check": true,
+      "max_color_diff": 22.0,
+      "click_point": null
+    },
+    "auto_on": {
+      "name": "auto_on",
+      "filename": "auto_on.png",
+      "ref_width": 2560,
+      "ref_height": 1440,
+      "search_roi": {
+        "x1": 0.0,
+        "y1": 0.5831944444444445,
+        "x2": 0.12140625,
+        "y2": 0.809861111111111
+      },
+      "threshold": 0.8,
+      "color_check": true,
+      "max_color_diff": 22.0,
+      "click_point": null
+    },
+    "settlement_1": {
+      "name": "settlement_1",
+      "filename": "settlement_1.png",
+      "ref_width": 2560,
+      "ref_height": 1440,
+      "search_roi": {
+        "x1": 0.68,
+        "y1": 0.79,
+        "x2": 1.0,
+        "y2": 1.0
+      },
+      "threshold": 0.82,
+      "color_check": false,
+      "max_color_diff": 28.0,
+      "click_point": null
+    },
+    "settlement_2": {
+      "name": "settlement_2",
+      "filename": "settlement_2.png",
+      "ref_width": 2560,
+      "ref_height": 1440,
+      "search_roi": {
+        "x1": 0.63,
+        "y1": 0.02,
+        "x2": 0.93,
+        "y2": 0.26
+      },
+      "threshold": 0.82,
+      "color_check": false,
+      "max_color_diff": 28.0,
+      "click_point": {
+        "x": 0.8605,
+        "y": 0.9118
+      }
+    }
+  },
+  "support_list_roi": {
+    "x1": 0.12,
+    "y1": 0.2,
+    "x2": 0.88,
+    "y2": 0.84
+  }
+}

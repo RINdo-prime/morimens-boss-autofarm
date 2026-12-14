@@ -1,0 +1,31 @@
+{
+  "window_title": "忘卻前夜 Morimens",
+  "poll_interval_sec": 0.8,
+  "click_cooldown_sec": 1.2,
+  "auto_click_cooldown_sec": 3.0,
+  "battle_timeout_sec": 600.0,
+  "unknown_timeout_sec": 45.0,
+  "max_support_scrolls": 4,
+  "max_support_refreshes": 3,
+  "wheel_delta": -360,
+  "scroll_mode": "wheel",
+  "support_select_mode": "first_filtered",
+  "event_mode": "auto",
+  "first_support_x": 0.385,
+  "first_support_y": 0.287,
+  "support_row_step_y": 0.16,
+  "boss_order": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "defeat_action": "pause",
+  "max_consecutive_defeats": 2,
+  "max_non_decrement_runs": 3,
+  "focus_retry_sec": 3.0,
+  "auto_focus_window": true,
+  "corner_failsafe": true,
+  "use_print_window": true,
+  "ocr_retry_limit": 3
+}

@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.superpowers/
+logs/
+config/templates_backup/
+config/templates/support_[0-9]*.png
+dist/
+build/
+*.egg-info/

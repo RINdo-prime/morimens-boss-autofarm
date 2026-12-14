@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "morimens-boss-autofarm"
+version = "1.0.0"
+description = "Windows Steam《忘却前夜》三周年「群星阖眼 / 诸世垂临」双活动 Boss 分身全自动刷取工具"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.26.0",
+    "pillow>=10.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+morimens-autofarm = "main:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
