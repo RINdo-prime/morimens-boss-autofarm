@@ -1,7 +1,32 @@
 from pathlib import Path
+import subprocess
 import numpy as np
+import pytest
 from PIL import Image
 from morimens_autofarm.config import default_boss_slots
+
+
+def _has_zh_ocr_pack() -> bool:
+    try:
+        out = subprocess.check_output(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+                "[Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime] | Out-Null; "
+                "[Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | ForEach-Object { $_.LanguageTag }",
+            ],
+            text=True,
+            timeout=10,
+        )
+        return "zh-Hans" in out or "zh-CN" in out
+    except Exception:
+        return False
+
+
+_HAS_ZH_OCR = _has_zh_ocr_pack()
 from morimens_autofarm.ocr import (
     BossCardState,
     WindowsOcrWorker,
@@ -62,7 +87,8 @@ def test_scan_hub_bosses_on_real_screenshot():
     assert results[0].state == BossCardState.AVAILABLE and results[0].remaining == 22 and results[0].total == 50
     assert results[1].state == BossCardState.AVAILABLE and results[1].remaining == 50 and results[1].total == 50
     assert results[2].state == BossCardState.AVAILABLE and results[2].remaining == 50 and results[2].total == 50
-    assert results[3].state == BossCardState.LOCKED
+    if _HAS_ZH_OCR:
+        assert results[3].state == BossCardState.LOCKED
 
 
 def test_worker_recovers_from_subprocess_crash():
@@ -90,6 +116,7 @@ def test_detect_event_hub_from_text_zhushi_and_qunxing_variants():
     assert detect_event_hub_from_text("诸世垂临", event_mode="qunxing") is None
 
 
+@pytest.mark.skipif(not _HAS_ZH_OCR, reason="Requires Windows zh-Hans-CN OCR language pack")
 def test_detect_event_hub_title_on_real_screenshot():
     img = Image.open(Path("tests/fixtures/hub_16x9.png")).convert("RGB")
     frame = np.asarray(img)
