@@ -71,6 +71,7 @@ def test_load_missing_files_returns_defaults(tmp_path: Path):
     assert s.defeat_action == "pause"
     assert s.support_select_mode == "first_filtered"
     assert s.event_mode == "auto"
+    assert s.background_input is True
     c = load_calibration(tmp_path / "missing_cal.json")
     assert len(c.boss_slots) == 4
     assert c.templates == {}

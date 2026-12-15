@@ -119,3 +119,50 @@ def test_press_escape_respects_foreground_and_background_mode_posts_messages(mon
     assert io_bg.click_client(200, 300, jitter=0) is True
     assert io_bg.press_escape() is True
     assert posted == [("post_click", 123, 200, 300), ("post_key", 123, 0x1B)]
+
+
+def test_post_message_with_window_pos_aligns_clicks_and_restores_window(monkeypatch):
+    io = Win32GameIO("FakeGame", corner_failsafe=False, background_input=True)
+    events: list[tuple] = []
+
+    class FakeUser32:
+        def GetCursorPos(self, ref):
+            ref._obj.x, ref._obj.y = 900, 600
+            return 1
+        def GetWindowRect(self, hwnd, ref):
+            ref._obj.left, ref._obj.top, ref._obj.right, ref._obj.bottom = 100, 50, 1380, 770
+            return 1
+        def ClientToScreen(self, hwnd, ref):
+            # 8px left border, 31px titlebar
+            ref._obj.x, ref._obj.y = 108, 81
+            return 1
+        def SetWindowPos(self, hwnd, insert_after, x, y, cx, cy, flags):
+            events.append(("SetWindowPos", hwnd, x, y, flags))
+            return 1
+        def PostMessageW(self, hwnd, msg, wp, lp):
+            events.append(("PostMessageW", hwnd, msg, wp, lp))
+            return 1
+        def MapVirtualKeyW(self, vk, map_type):
+            return 0x01 if vk == 0x1B else 0
+
+    io._user32 = FakeUser32()
+    monkeypatch.setattr("morimens_autofarm.win32_io.time.sleep", lambda _: None)
+
+    io._post_click_client(123, 200, 300)
+    # Expected aligned left = cursor.x(900) - x(200) - border_x(8) = 692
+    # Expected aligned top  = cursor.y(600) - y(300) - border_y(31) = 269
+    setpos_calls = [e for e in events if e[0] == "SetWindowPos"]
+    assert len(setpos_calls) == 2
+    assert (setpos_calls[0][2], setpos_calls[0][3]) == (692, 269)
+    assert (setpos_calls[1][2], setpos_calls[1][3]) == (100, 50)  # Restored!
+    # WM_ACTIVATE (0x0006) must be posted before clicks
+    post_msgs = [e[2] for e in events if e[0] == "PostMessageW"]
+    assert 0x0006 in post_msgs
+    assert post_msgs.index(0x0006) < post_msgs.index(0x0201) < post_msgs.index(0x0202)
+
+    events.clear()
+    io._post_key(123, 0x1B)
+    key_msgs = [(e[2], e[4]) for e in events if e[0] == "PostMessageW"]
+    assert key_msgs[0][0] == 0x0006  # WM_ACTIVATE
+    assert key_msgs[1][0] == 0x0100 and (key_msgs[1][1] & 0x00FF0000) == (0x01 << 16)  # WM_KEYDOWN with scan code
+    assert key_msgs[2][0] == 0x0101 and (key_msgs[2][1] & 0xC0000000) == 0xC0000000  # WM_KEYUP with transition flags

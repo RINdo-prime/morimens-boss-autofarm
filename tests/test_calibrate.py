@@ -45,11 +45,12 @@ def test_save_region_roi_updates_support_list_roi():
 
 def test_cli_arg_parser_flags():
     parser = build_arg_parser()
-    args = parser.parse_args(["--dry-run", "--bosses", "2,1,3", "--max-runs", "10", "--event", "qunxing"])
+    args = parser.parse_args(["--dry-run", "--bosses", "2,1,3", "--max-runs", "10", "--event", "qunxing", "--foreground"])
     assert args.dry_run is True
     assert args.bosses == "2,1,3"
     assert args.max_runs == 10
     assert args.event == "qunxing"
+    assert args.foreground is True
     assert args.calibrate is False
     assert args.test_hub is False
 

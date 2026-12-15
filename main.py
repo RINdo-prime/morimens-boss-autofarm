@@ -36,7 +36,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--bosses", type=str, default=None, help="指定刷取 Boss 槽位顺序，例如 1,2,3 或 2,3")
     parser.add_argument("--max-runs", type=int, default=None, help="限制本次最多完成的战斗局数")
-    parser.add_argument("--background-input", action="store_true", help="实验性后台消息点击（PostMessage，不移动真实鼠标；部分 Unity 游戏可能不响应）")
+    parser.add_argument("--background-input", action="store_true", help="强制开启后台不抢鼠标模式（PostMessageWithWindowPos，现已默认开启）")
+    parser.add_argument("--foreground", action="store_true", help="切换回传统前台 SendInput 点击模式（会移动鼠标并置前游戏窗口）")
     parser.add_argument("--no-countdown", action="store_true", help="跳过启动 3 秒倒计时立即运行")
     parser.add_argument("--pid-file", type=Path, default=None, help="写入当前运行进程 PID 文件，便于一键停止后台脚本")
     parser.add_argument("--config-dir", type=Path, default=Path("config"), help="配置与模板目录（默认 ./config）")
@@ -113,7 +114,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.event is not None:
         settings.event_mode = args.event
 
-    use_bg_input = bool(settings.background_input or args.background_input)
+    if args.foreground:
+        use_bg_input = False
+    elif args.background_input:
+        use_bg_input = True
+    else:
+        use_bg_input = bool(settings.background_input)
     io = Win32GameIO(
         window_title=settings.window_title,
         corner_failsafe=settings.corner_failsafe and not use_bg_input,
@@ -147,9 +153,13 @@ def main(argv: list[str] | None = None) -> int:
         log_file = _setup_logging(Path("logs"))
         print("=" * 64)
         print("《忘却前夜》三周年「群星阖眼 / 诸世垂临」双活动 Boss 自动刷取工具")
-        print(f"当前模式：活动={settings.event_mode} | 助战策略={settings.support_select_mode}（默认选已筛选第 1 位）")
+        input_label = "后台不抢鼠标 (PostMessageWithWindowPos)" if use_bg_input else "前台模拟点击 (SendInput)"
+        print(f"当前模式：活动={settings.event_mode} | 助战={settings.support_select_mode} | 输入={input_label}")
         print("风险提示：第三方自动化脚本可能违反游戏服务条款，请自行评估风险。")
-        print("急停方式：随时按键盘 [F8]，或迅速将鼠标甩至屏幕最左上角 (0, 0)。")
+        if use_bg_input:
+            print("使用提示：游戏窗口可被其他软件遮挡（请勿最小化），随时按 [F8] 急停。")
+        else:
+            print("急停方式：随时按键盘 [F8]，或迅速将鼠标甩至屏幕最左上角 (0, 0)。")
         print(f"日志文件：{log_file}")
         print("=" * 64)
 
@@ -166,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
             print("【提示】当前为 --dry-run 演练模式：只打印识别与决策日志，不会移动鼠标或点击！")
             print("        如需正式全自动刷取，请去掉 --dry-run 运行：python main.py")
         elif use_bg_input:
-            print("【提示】当前为实验性后台消息点击模式（PostMessage，不移动鼠标，按 F8 急停）。")
+            print("【已就绪】后台不抢鼠标模式运行中（请保持游戏窗口未最小化，可正常使用其他软件，按 F8 急停）。")
         elif not args.no_countdown:
             print("3 秒后开始全自动操作，正在尝试置前游戏窗口（也可手动 Alt+Tab 切到游戏）...")
             for sec in (3, 2, 1):

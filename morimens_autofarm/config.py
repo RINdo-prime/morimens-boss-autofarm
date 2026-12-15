@@ -213,10 +213,10 @@ class SettingsConfig:
     max_consecutive_defeats: int = 2
     max_non_decrement_runs: int = 3
     focus_retry_sec: float = 3.0
-    auto_focus_window: bool = True
+    auto_focus_window: bool = False
     corner_failsafe: bool = True
     use_print_window: bool = True
-    background_input: bool = False
+    background_input: bool = True
     ocr_retry_limit: int = 3
 
     def to_dict(self) -> dict[str, Any]:

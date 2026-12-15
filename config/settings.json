@@ -24,8 +24,9 @@
   "max_consecutive_defeats": 2,
   "max_non_decrement_runs": 3,
   "focus_retry_sec": 3.0,
-  "auto_focus_window": true,
+  "auto_focus_window": false,
   "corner_failsafe": true,
   "use_print_window": true,
+  "background_input": true,
   "ocr_retry_limit": 3
 }
