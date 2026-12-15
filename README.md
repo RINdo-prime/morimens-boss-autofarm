@@ -9,6 +9,8 @@
 ![Client](https://img.shields.io/badge/Client-Steam%2016%3A9-1b2838?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-2ea44f?style=flat-square)
 
+**[📦 点此下载最新发行包 (Releases)](https://github.com/RINdo-prime/morimens-boss-autofarm/releases/latest)** · **[📖 保姆级上手指南](#保姆级使用指南4-步上手)** · **[❓ 常见问题排查](#常见问题排查faq)**
+
 </div>
 
 > [!WARNING]
@@ -52,8 +54,8 @@ flowchart LR
 1. **系统要求**：Windows 10 / 11（中文系统默认自带中英文 OCR 语言包）
 2. **安装 Python 3.10+**（推荐 3.12 ~ 3.14）：前往 [python.org](https://www.python.org/downloads/) 下载安装，安装界面底部**务必勾选 `Add python.exe to PATH`**。
 3. **下载本项目**：
-   - 点击本页右上角绿色 **`Code`** → **`Download ZIP`**，解压到不含特殊符号的文件夹；
-   - 或命令行克隆：`git clone https://github.com/liuyilin5693132-byte/morimens-boss-autofarm.git`
+   - **推荐**：直接前往 **[Releases 最新发行版](https://github.com/RINdo-prime/morimens-boss-autofarm/releases/latest)** 下载 `morimens-boss-autofarm-v*.zip` 并解压到不含特殊符号的文件夹；
+   - 或命令行克隆：`git clone https://github.com/RINdo-prime/morimens-boss-autofarm.git`
 
 ### 第 2 步：一键安装依赖
 

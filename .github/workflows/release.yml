@@ -1,0 +1,46 @@
+name: Release Package
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version tag (e.g. v1.0.1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  package-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies & run offline tests
+        run: |
+          python -m pip install -r requirements.txt pytest
+          python -m pytest -q
+
+      - name: Build release ZIP
+        shell: pwsh
+        run: |
+          $ver = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.version }}" } else { "${{ github.ref_name }}" }
+          python tools/package_release.py --version $ver
+          echo "RELEASE_TAG=$ver" >> $env:GITHUB_ENV
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "《忘却前夜》Boss 分身自动刷取工具 ${{ env.RELEASE_TAG }}"
+          files: dist/morimens-boss-autofarm-*.zip
+          generate_release_notes: true
