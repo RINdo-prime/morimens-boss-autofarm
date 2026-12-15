@@ -302,10 +302,12 @@ class BossAutoFarmEngine:
         y1 = max(0, btn.bbox[1] - int(round(frame_h * 0.068)))
         if x2 - x1 < 10 or y2 - y1 < 8:
             return BossCardInfo(self.stats.active_boss_slot or 0, "", BossCardState.UNKNOWN, None, None, "", "")
-        crop = Image.fromarray(frame_rgb[y1:y2, x1:x2])
-        upscaled = crop.resize((crop.width * 2, crop.height * 2), Image.Resampling.BICUBIC)
-        status_text = self.ocr.recognize(crop, lang="zh-Hans-CN")
-        count_text = self.ocr.recognize(upscaled, lang="en-US")
+        full_crop = Image.fromarray(frame_rgb[y1:y2, x1:x2])
+        # Isolate right half (pure digits, no Chinese prefix '剩余掉落次数' colliding with leading '1' of '10/50')
+        num_crop = full_crop.crop((int(full_crop.width * 0.48), 0, full_crop.width, full_crop.height))
+        num_upscaled = num_crop.resize((max(2, num_crop.width * 3), max(2, num_crop.height * 3)), Image.Resampling.BICUBIC)
+        status_text = self.ocr.recognize(full_crop, lang="zh-Hans-CN")
+        count_text = self.ocr.recognize(num_upscaled, lang="en-US")
         return parse_boss_card_texts(self.stats.active_boss_slot or 0, "", status_text, count_text)
 
     def _perform_support_scroll(self, frame_w: int, frame_h: int) -> bool:
@@ -591,8 +593,22 @@ class BossAutoFarmEngine:
             if detail_card.remaining is not None and self.stats.active_boss_slot is not None:
                 self.stats.last_boss_remaining[self.stats.active_boss_slot] = detail_card.remaining
 
-            # If this Boss is exhausted (0/50), press ESC to return to 诸世垂临 and switch to next Boss!
-            if detail_card.state == BossCardState.EXHAUSTED:
+            # If this Boss is exhausted (0/50), press ESC to return to hub and switch to next Boss.
+            # Guard against leading-digit OCR clips (e.g. '10/50' misread as '0/50'):
+            # a single battle drops remaining by at most 4 (1 base + max 3 daily first-win bonus).
+            suspicious_zero_clip = (
+                detail_card.state == BossCardState.EXHAUSTED
+                and detail_card.remaining == 0
+                and self._entered_boss_remaining is not None
+                and self._entered_boss_remaining > 4
+            )
+            if suspicious_zero_clip:
+                logger.warning(
+                    "Ignoring suspicious detail OCR 0/%s when previous remaining was %d (likely clipped leading digit); continuing battle",
+                    detail_card.total,
+                    self._entered_boss_remaining,
+                )
+            elif detail_card.state == BossCardState.EXHAUSTED:
                 if not self._perform_escape():
                     return StepReport(RunPhase.PRE_BATTLE_PREP, "wait:not_foreground", "Game window not foreground", scores)
                 self._reset_support_counters()
@@ -605,8 +621,11 @@ class BossAutoFarmEngine:
 
             if not self._perform_click(*btn.click_xy):
                 return StepReport(RunPhase.PRE_BATTLE_PREP, "wait:not_foreground", "Game window not foreground", scores)
-            if detail_card.remaining is not None:
+            if detail_card.remaining is not None and not suspicious_zero_clip:
                 self._entered_boss_remaining = detail_card.remaining
+            elif suspicious_zero_clip and self._entered_boss_remaining is not None:
+                # Conservatively decrement estimate by 1 when battle finished so we still reach <=4 naturally
+                self._entered_boss_remaining = max(1, self._entered_boss_remaining - 1)
             self._awaiting_support_after_boss = True
             rem_label = f" ({detail_card.remaining}/{detail_card.total})" if detail_card.remaining is not None else ""
             return StepReport(RunPhase.PRE_BATTLE_PREP, "click:boss_enter_btn", f"Entering boss prep screen{rem_label}", scores)
@@ -679,7 +698,7 @@ class BossAutoFarmEngine:
 
         # 10. Hub Boss Selection (诸世垂临 / 群星阖眼 — template anchor OR automatic OCR title fallback)
         detected_hub = self._detect_hub_via_templates(matches)
-        if detected_hub is None and not self._awaiting_support_after_boss:
+        if detected_hub is None:
             detected_hub = self._detect_hub_via_ocr(frame)
 
         if detected_hub is not None:
@@ -812,9 +831,9 @@ class BossAutoFarmEngine:
                 scores,
             )
 
-        # 11. After clicking a Boss, if optional support_slot_btn & support_refresh_btn were skipped,
+        # 11. In match_portrait mode only: if optional support_slot_btn & support_refresh_btn were skipped,
         # allow wheel-scrolling the support list after 1 settle tick and safe-pausing if none found.
-        if self._awaiting_support_after_boss:
+        if self._awaiting_support_after_boss and self.settings.support_select_mode == "match_portrait":
             self._prep_unmatched_ticks += 1
             if self._prep_unmatched_ticks >= 2:
                 self._unknown_since = None

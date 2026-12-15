@@ -671,3 +671,74 @@ def test_state_machine_recognizes_hub_anchor_qunxing_template(tmp_path: Path, mo
     r = engine.step()
     assert r.phase == RunPhase.HUB_BOSS_SELECT
     assert r.action == "click:boss_1"
+
+
+def test_detail_page_rejects_impossible_jump_from_11_to_0_and_continues_battle(tmp_path: Path, monkeypatch):
+    # Overnight bug: Boss 1 was at 10/50 on hub, detail OCR clipped '10/50' -> '0/50'.
+    # Dropping >4 in a single battle is impossible; must NOT press ESC ping-pong!
+    screen = {"mode": "hub"}
+    hub_cards = [BossCardInfo(1, "允我们在此燃尽", BossCardState.AVAILABLE, 10, 50, "10/50", "10/50")]
+
+    def get_matches():
+        if screen["mode"] == "hub":
+            return {"hub_anchor_qunxing": _make_match("hub_anchor_qunxing", 120, 60)}
+        return {"boss_enter_btn": _make_match("boss_enter_btn", 1050, 620)}
+
+    engine, io, _ = _make_engine(tmp_path, monkeypatch, get_matches, hub_provider=lambda: hub_cards)
+    monkeypatch.setattr(
+        engine,
+        "_scan_boss_detail_remaining",
+        lambda frame, btn: BossCardInfo(1, "", BossCardState.EXHAUSTED, 0, 50, "剩余掉落次数 0/50", "0/50"),
+    )
+
+    assert engine.step().action == "click:boss_1"  # Hub reports 10/50
+    screen["mode"] = "detail"
+    r_detail = engine.step()
+    assert r_detail.action == "click:boss_enter_btn"
+    assert ("key", "ESC") not in io.actions
+
+
+def test_detail_page_allows_genuine_1_to_0_exhausted_esc(tmp_path: Path, monkeypatch):
+    # When Boss 1 really drops from 1/50 -> 0/50, ESC must still fire cleanly!
+    screen = {"mode": "hub"}
+    hub_cards = [BossCardInfo(1, "B1", BossCardState.AVAILABLE, 1, 50, "1/50", "1/50")]
+
+    def get_matches():
+        if screen["mode"] == "hub":
+            return {"hub_anchor_qunxing": _make_match("hub_anchor_qunxing", 120, 60)}
+        if screen["mode"] == "start":
+            return {"start_battle_btn": _make_match("start_battle_btn", 1100, 650)}
+        return {"boss_enter_btn": _make_match("boss_enter_btn", 1050, 620)}
+
+    engine, io, _ = _make_engine(tmp_path, monkeypatch, get_matches, hub_provider=lambda: hub_cards)
+    monkeypatch.setattr(
+        engine,
+        "_scan_boss_detail_remaining",
+        lambda frame, btn: BossCardInfo(1, "", BossCardState.EXHAUSTED, 0, 50, "剩余掉落次数 0/50", "0/50"),
+    )
+
+    assert engine.step().action == "click:boss_1"
+    screen["mode"] = "start"
+    assert engine.step().action == "click:start_battle_btn"
+    screen["mode"] = "detail"
+    r_esc = engine.step()
+    assert r_esc.action == "key:esc_boss_exhausted"
+    assert ("key", "ESC") in io.actions
+
+
+def test_missed_boss_click_on_qunxing_hub_retries_instead_of_scrolling_and_pausing(tmp_path: Path, monkeypatch):
+    # Overnight bug: after clicking boss_1 on OCR-only 群星阖眼 hub, if click didn't open boss page,
+    # next ticks stayed on hub. In first_filtered mode, must re-detect hub and retry clicking boss_1,
+    # NEVER scroll_support / pause:support_not_found!
+    hub_cards = [BossCardInfo(1, "允我们在此燃尽", BossCardState.AVAILABLE, 10, 50, "10/50", "10/50")]
+    cfg = SettingsConfig(click_cooldown_sec=0.0, support_select_mode="first_filtered")
+    engine, io, _ = _make_engine(tmp_path, monkeypatch, lambda: {}, hub_provider=lambda: hub_cards, settings=cfg)
+    monkeypatch.setattr(engine, "_detect_hub_via_ocr", lambda frame: "qunxing")
+
+    r1 = engine.step()
+    r2 = engine.step()
+    r3 = engine.step()
+    assert r1.action == "click:boss_1"
+    assert r2.action == "click:boss_1"
+    assert r3.action == "click:boss_1"
+    assert r3.phase == RunPhase.HUB_BOSS_SELECT

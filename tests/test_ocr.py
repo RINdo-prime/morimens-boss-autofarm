@@ -35,6 +35,14 @@ def test_parse_boss_card_texts_variants():
     assert e.state == BossCardState.UNKNOWN
 
 
+def test_parse_boss_card_prefers_nonzero_when_en_ocr_clips_leading_digit():
+    # Overnight bug: en-US OCR clipped leading '1' of '10/50' -> '0/50', while zh-Hans-CN read '10 / 50'
+    res = parse_boss_card_texts(1, "允我们在此燃尽", "剩余掉落次数 10 / 50", "0/50")
+    assert res.state == BossCardState.AVAILABLE
+    assert res.remaining == 10
+    assert res.total == 50
+
+
 def test_parse_boss_card_supports_non_50_denominator_and_ocr_typos():
     x = parse_boss_card_texts(1, "测试首领", "", "l2／1OO")
     assert x.state == BossCardState.AVAILABLE

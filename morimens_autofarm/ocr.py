@@ -329,7 +329,10 @@ def parse_boss_card_texts(
             raw_count=count_text,
         )
 
-    # Prefer dedicated en-US numeric OCR band, fallback to status band
+    # Parse BOTH en-US count band and zh-Hans-CN status band.
+    # If en-US clips a leading digit (e.g. '10/50' -> '0/50') while zh-Hans-CN reads '10/50',
+    # prefer the positive reading rather than falsely declaring EXHAUSTED.
+    parsed: list[tuple[int, int]] = []
     for candidate in (count_text, status_text):
         norm = _normalize_numeric_text(candidate)
         m = _FRACTION_RE.search(norm)
@@ -337,16 +340,22 @@ def parse_boss_card_texts(
             rem = int(m.group(1))
             tot = int(m.group(2))
             if tot > 0 and rem <= tot:
-                state = BossCardState.EXHAUSTED if rem == 0 else BossCardState.AVAILABLE
-                return BossCardInfo(
-                    slot_id=slot_id,
-                    title=title,
-                    state=state,
-                    remaining=rem,
-                    total=tot,
-                    raw_status=status_text,
-                    raw_count=count_text,
-                )
+                parsed.append((rem, tot))
+
+    if parsed:
+        chosen_rem, chosen_tot = parsed[0]
+        if chosen_rem == 0 and len(parsed) > 1 and parsed[1][0] > 0:
+            chosen_rem, chosen_tot = parsed[1]
+        state = BossCardState.EXHAUSTED if chosen_rem == 0 else BossCardState.AVAILABLE
+        return BossCardInfo(
+            slot_id=slot_id,
+            title=title,
+            state=state,
+            remaining=chosen_rem,
+            total=chosen_tot,
+            raw_status=status_text,
+            raw_count=count_text,
+        )
 
     return BossCardInfo(
         slot_id=slot_id,

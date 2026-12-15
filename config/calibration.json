@@ -272,6 +272,22 @@
         "x": 0.8605,
         "y": 0.9118
       }
+    },
+    "hub_anchor_qunxing": {
+      "name": "hub_anchor_qunxing",
+      "filename": "hub_anchor_qunxing.png",
+      "ref_width": 2560,
+      "ref_height": 1440,
+      "search_roi": {
+        "x1": 0.0,
+        "y1": 0.0,
+        "x2": 0.22414062499999998,
+        "y2": 0.18972222222222224
+      },
+      "threshold": 0.82,
+      "color_check": false,
+      "max_color_diff": 28.0,
+      "click_point": null
     }
   },
   "support_list_roi": {
