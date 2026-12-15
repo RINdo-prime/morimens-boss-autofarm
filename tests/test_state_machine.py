@@ -742,3 +742,59 @@ def test_missed_boss_click_on_qunxing_hub_retries_instead_of_scrolling_and_pausi
     assert r2.action == "click:boss_1"
     assert r3.action == "click:boss_1"
     assert r3.phase == RunPhase.HUB_BOSS_SELECT
+
+
+def test_laggy_support_slot_click_does_not_blind_click_team_awakener_slots(tmp_path: Path, monkeypatch):
+    # Real user bug: after clicking '助战' (support_slot_btn), network lag keeps Team Prep or loading overlay visible.
+    # Engine must NOT blindly click first_filtered_support_1 (which hits party slot 2 on Team Prep -> 选择唤醒体)!
+    Image.new("RGB", (40, 20), (100, 120, 140)).save(tmp_path / "ref.png")
+    screen = {"mode": "team_prep"}
+
+    def get_matches():
+        if screen["mode"] == "team_prep":
+            return {"support_slot_btn": _make_match("support_slot_btn", 1150, 350)}
+        if screen["mode"] == "loading":
+            return {}
+        return {"support_refresh_btn": _make_match("support_refresh_btn", 796, 658)}
+
+    cfg = SettingsConfig(click_cooldown_sec=0.0, support_select_mode="first_filtered")
+    engine, io, _ = _make_engine(tmp_path, monkeypatch, get_matches, settings=cfg)
+
+    r1 = engine.step()
+    assert r1.action == "click:support_slot_btn"
+    # Tick 2: still on Team Prep (previous click lagged/missed) -> must retry support_slot_btn, NEVER click row 1!
+    r2 = engine.step()
+    assert r2.action == "click:support_slot_btn"
+    # Tick 3: network loading overlay (empty matches while support_refresh_btn template exists) -> must wait!
+    screen["mode"] = "loading"
+    r3 = engine.step()
+    assert r3.phase == RunPhase.TRANSITION
+    assert r3.action == "wait:support_picker_loading"
+    assert len(io.actions) == 2
+    # Tick 4: support picker actually loaded (support_refresh_btn matched) -> NOW pick row 1!
+    screen["mode"] = "picker_ready"
+    r4 = engine.step()
+    assert r4.action == "click:first_filtered_support_1"
+    assert len(io.actions) == 3
+
+
+def test_missed_support_confirm_click_retries_confirm_instead_of_repicking_row1(tmp_path: Path, monkeypatch):
+    stage = {"selected": False}
+
+    def get_matches():
+        if stage["selected"]:
+            return {
+                "support_refresh_btn": _make_match("support_refresh_btn", 796, 658),
+                "support_confirm_btn": _make_match("support_confirm_btn", 1100, 658),
+            }
+        return {"support_refresh_btn": _make_match("support_refresh_btn", 796, 658)}
+
+    cfg = SettingsConfig(click_cooldown_sec=0.0, support_select_mode="first_filtered")
+    engine, io, _ = _make_engine(tmp_path, monkeypatch, get_matches, settings=cfg)
+
+    assert engine.step().action == "click:first_filtered_support_1"
+    stage["selected"] = True
+    assert engine.step().action == "click:support_confirm_btn"
+    # First '上场' click missed/lagged; support picker still open with lit '上场' -> retry confirm, don't re-click row 1!
+    assert engine.step().action == "click:support_confirm_btn"
+    assert io.actions[1:] == [("click", 1100, 658), ("click", 1100, 658)]

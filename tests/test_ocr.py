@@ -114,6 +114,11 @@ def test_detect_event_hub_from_text_zhushi_and_qunxing_variants():
     assert detect_event_hub_from_text("选择助战") is None
     assert detect_event_hub_from_text("群星", event_mode="zhushi") is None
     assert detect_event_hub_from_text("诸世垂临", event_mode="qunxing") is None
+    # Team Prep top-left breadcrumb headers MUST NOT be misclassified as Hub!
+    assert detect_event_hub_from_text("诸 世 垂 临 队 伍 4 队 伍 信 息") is None
+    assert detect_event_hub_from_text("群 星 阖 眼 队 伍 4 队 伍 信 息") is None
+    assert detect_event_hub_from_text("群星阖眼 队伍1") is None
+    assert detect_event_hub_from_text("诸世垂临 编队") is None
 
 
 @pytest.mark.skipif(not _HAS_ZH_OCR, reason="Requires Windows zh-Hans-CN OCR language pack")
@@ -123,5 +128,12 @@ def test_detect_event_hub_title_on_real_screenshot():
     worker = WindowsOcrWorker()
     try:
         assert detect_event_hub_title(frame, worker) == "zhushi"
+        for dbg in (
+            Path("logs/debug/20261215_004713_hub_ocr_failed.png"),
+            Path("logs/debug/20261215_060020_hub_ocr_failed.png"),
+        ):
+            if dbg.exists():
+                dbg_frame = np.asarray(Image.open(dbg).convert("RGB"))
+                assert detect_event_hub_title(dbg_frame, worker) is None
     finally:
         worker.close()

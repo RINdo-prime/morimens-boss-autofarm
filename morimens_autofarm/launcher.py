@@ -63,6 +63,7 @@ def start_background(
 
     pyw = resolve_pythonw()
     main_py = cwd / "main.py"
+    startup_log = pid_path.parent / "background_startup.log"
     cmd = [
         str(pyw),
         str(main_py),
@@ -77,15 +78,16 @@ def start_background(
         | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     )
-    proc = subprocess.Popen(
-        cmd,
-        cwd=str(cwd),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=flags,
-        close_fds=True,
-    )
+    with startup_log.open("wb") as log_fp:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(cwd),
+            stdin=subprocess.DEVNULL,
+            stdout=log_fp,
+            stderr=log_fp,
+            creationflags=flags,
+            close_fds=True,
+        )
     pid_path.write_text(str(proc.pid), encoding="utf-8")
 
     # Verify it stays alive past startup
@@ -93,6 +95,14 @@ def start_background(
     rc = proc.poll()
     if rc is not None:
         print(f"[错误] 后台刷分身启动后立即退出 (exit={rc})，请检查 logs\\ 下最新日志。")
+        try:
+            detail = startup_log.read_text(encoding="utf-8", errors="replace").strip()
+            if detail:
+                print("--- 启动输出 ---")
+                for line in detail.splitlines()[-12:]:
+                    print(line)
+        except OSError:
+            pass
         pid_path.unlink(missing_ok=True)
         return 1
 
@@ -124,6 +134,12 @@ def stop_background(pid_file: Path = Path("logs/autofarm.pid"), workdir: Path | 
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(errors="replace")
+            except Exception:
+                pass
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] not in ("start", "stop"):
         print("Usage: python -m morimens_autofarm.launcher [start|stop] [extra args...]")
