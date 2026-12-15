@@ -5,20 +5,38 @@ import logging
 import os
 import sys
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
 
-from morimens_autofarm.calibrate import run_calibration_wizard
-from morimens_autofarm.config import (
-    CalibrationConfig,
-    load_calibration,
-    load_settings,
-    save_settings,
-)
-from morimens_autofarm.ocr import EVENT_DISPLAY_NAMES, WindowsOcrWorker, detect_event_hub_title, scan_hub_bosses
-from morimens_autofarm.state_machine import BossAutoFarmEngine
-from morimens_autofarm.vision import TemplateLibrary
-from morimens_autofarm.win32_io import Win32GameIO
+
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(errors="replace")
+            except Exception:
+                pass
+
+
+_configure_stdio()
+
+try:
+    from morimens_autofarm.calibrate import run_calibration_wizard
+    from morimens_autofarm.config import (
+        CalibrationConfig,
+        load_calibration,
+        load_settings,
+        save_settings,
+    )
+    from morimens_autofarm.ocr import EVENT_DISPLAY_NAMES, WindowsOcrWorker, detect_event_hub_title, scan_hub_bosses
+    from morimens_autofarm.state_machine import BossAutoFarmEngine
+    from morimens_autofarm.vision import TemplateLibrary
+    from morimens_autofarm.win32_io import Win32GameIO
+except ModuleNotFoundError as _missing_mod:
+    _MISSING_DEP_NAME: str | None = getattr(_missing_mod, "name", str(_missing_mod))
+else:
+    _MISSING_DEP_NAME = None
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -36,6 +54,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--bosses", type=str, default=None, help="指定刷取 Boss 槽位顺序，例如 1,2,3 或 2,3")
     parser.add_argument("--max-runs", type=int, default=None, help="限制本次最多完成的战斗局数")
+    parser.add_argument("--cooldown", type=float, default=None, help="覆盖每次点击后的最小冷却间隔秒数（网络较卡时可设 2.0~3.0）")
+    parser.add_argument("--poll", type=float, default=None, help="覆盖每轮截屏识别间隔秒数（默认 0.8）")
     parser.add_argument("--background-input", action="store_true", help="强制开启后台不抢鼠标模式（PostMessageWithWindowPos，现已默认开启）")
     parser.add_argument("--foreground", action="store_true", help="切换回传统前台 SendInput 点击模式（会移动鼠标并置前游戏窗口）")
     parser.add_argument("--no-countdown", action="store_true", help="跳过启动 3 秒倒计时立即运行")
@@ -98,6 +118,11 @@ def _parse_boss_order(raw: str) -> list[int]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if _MISSING_DEP_NAME is not None:
+        print(f"[缺少依赖] 未安装 Python 依赖包：{_MISSING_DEP_NAME}")
+        print("请先双击目录中的「一键安装依赖.bat」（或运行：python -m pip install -r requirements.txt），安装后再启动。")
+        return 3
+
     args = build_arg_parser().parse_args(argv)
     config_dir: Path = args.config_dir
     settings_path = config_dir / "settings.json"
@@ -113,6 +138,10 @@ def main(argv: list[str] | None = None) -> int:
         settings.boss_order = _parse_boss_order(args.bosses)
     if args.event is not None:
         settings.event_mode = args.event
+    if args.cooldown is not None:
+        settings.click_cooldown_sec = max(0.0, float(args.cooldown))
+    if args.poll is not None:
+        settings.poll_interval_sec = max(0.1, float(args.poll))
 
     if args.foreground:
         use_bg_input = False
@@ -204,6 +233,17 @@ def main(argv: list[str] | None = None) -> int:
         if stats.last_boss_remaining:
             print("最近一次扫描剩余掉落次数:", stats.last_boss_remaining)
         return 0
+    except Exception as exc:
+        tb = traceback.format_exc()
+        crash_log = Path("logs") / "crash.log"
+        try:
+            crash_log.parent.mkdir(parents=True, exist_ok=True)
+            crash_log.write_text(f"[{datetime.now().isoformat()}]\n{tb}", encoding="utf-8")
+        except OSError:
+            pass
+        print(f"\n[运行异常] {exc}")
+        print(f"完整报错已写入：{crash_log}")
+        return 1
     finally:
         ocr.close()
         if args.pid_file is not None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 import random
 import threading
 import time
@@ -9,6 +10,8 @@ from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
+
+logger = logging.getLogger(__name__)
 
 # Win32 constants
 _INPUT_MOUSE = 0
@@ -21,6 +24,7 @@ _MOUSEEVENTF_VIRTUALDESK = 0x4000
 _MOUSEEVENTF_ABSOLUTE = 0x8000
 _KEYEVENTF_KEYUP = 0x0002
 
+_WM_NULL = 0x0000
 _WM_ACTIVATE = 0x0006
 _WA_ACTIVE = 1
 _WM_MOUSEMOVE = 0x0200
@@ -31,6 +35,8 @@ _WM_KEYDOWN = 0x0100
 _WM_KEYUP = 0x0101
 _MK_LBUTTON = 0x0001
 _MAPVK_VK_TO_VSC = 0
+_SMTO_ABORTIFHUNG = 0x0002
+_POS_VERIFY_TOLERANCE_PX = 24
 
 _SWP_NOSIZE = 0x0001
 _SWP_NOZORDER = 0x0004
@@ -430,7 +436,17 @@ class Win32GameIO:
 
     def _post_activate(self, hwnd: int) -> None:
         self._user32.PostMessageW(hwnd, _WM_ACTIVATE, _WA_ACTIVE, 0)
-        time.sleep(0.012)
+        time.sleep(0.015)
+
+    def _drain_window_queue(self, hwnd: int) -> None:
+        smto = getattr(self._user32, "SendMessageTimeoutW", None)
+        if smto is None:
+            return
+        try:
+            res = ctypes.c_size_t(0)
+            smto(hwnd, _WM_NULL, 0, 0, _SMTO_ABORTIFHUNG, 60, ctypes.byref(res))
+        except Exception:
+            pass
 
     def _align_window_under_cursor(self, hwnd: int, client_x: int, client_y: int) -> tuple[int, int] | None:
         """Slide background window (keeping Z-order & inactive) so client (x, y) sits directly under current cursor."""
@@ -452,34 +468,68 @@ class Win32GameIO:
 
         ok = self._user32.SetWindowPos(hwnd, 0, new_left, new_top, 0, 0, _SWP_BG_MOVE_FLAGS)
         if not ok:
+            logger.warning(
+                "Background SetWindowPos failed (hwnd=%s); if the game runs as Administrator, run this script as Administrator or use --foreground.",
+                hwnd,
+            )
             return None
-        time.sleep(0.012)
+        time.sleep(0.02)
+
+        # Verify the window actually reached the requested coordinates; refuse to blind-click wrong spots if OS blocked/clamped it
+        after = wintypes.RECT()
+        if self._user32.GetWindowRect(hwnd, ctypes.byref(after)):
+            if (
+                abs(int(after.left) - new_left) > _POS_VERIFY_TOLERANCE_PX
+                or abs(int(after.top) - new_top) > _POS_VERIFY_TOLERANCE_PX
+            ):
+                if (int(after.left), int(after.top)) != orig_pos:
+                    self._restore_window_pos(hwnd, orig_pos)
+                logger.warning(
+                    "Background window position could not align (wanted=(%d,%d), actual=(%d,%d)); aborting click to prevent misclick. Try windowed mode or --foreground.",
+                    new_left,
+                    new_top,
+                    int(after.left),
+                    int(after.top),
+                )
+                return None
         return orig_pos
 
     def _restore_window_pos(self, hwnd: int, orig_pos: tuple[int, int]) -> None:
         self._user32.SetWindowPos(hwnd, 0, orig_pos[0], orig_pos[1], 0, 0, _SWP_BG_MOVE_FLAGS)
 
-    def _post_click_client(self, hwnd: int, x: int, y: int) -> None:
+    def _post_click_client(self, hwnd: int, x: int, y: int) -> bool:
         """PostMessageWithWindowPos: clicks Unity windows in the background without moving the user's cursor."""
         with self._window_pos_lock:
             self._post_activate(hwnd)
             orig_pos = self._align_window_under_cursor(hwnd, x, y)
+            if orig_pos is None:
+                return False
             try:
                 lp = self._make_lparam(x, y)
-                self._user32.PostMessageW(hwnd, _WM_MOUSEMOVE, _MK_LBUTTON, lp)
-                time.sleep(0.015)
-                self._user32.PostMessageW(hwnd, _WM_LBUTTONDOWN, _MK_LBUTTON, lp)
-                time.sleep(random.uniform(0.045, 0.075))
-                self._user32.PostMessageW(hwnd, _WM_LBUTTONUP, 0, lp)
-                time.sleep(0.015)
+                self._user32.PostMessageW(hwnd, _WM_MOUSEMOVE, 0, lp)
+                time.sleep(0.025)
+                ok_down = bool(self._user32.PostMessageW(hwnd, _WM_LBUTTONDOWN, _MK_LBUTTON, lp))
+                time.sleep(random.uniform(0.055, 0.085))
+                ok_up = bool(self._user32.PostMessageW(hwnd, _WM_LBUTTONUP, 0, lp))
+                time.sleep(0.045)
+                self._drain_window_queue(hwnd)
+                if not (ok_down and ok_up):
+                    logger.warning(
+                        "Background PostMessageW click rejected (down=%s, up=%s); try running as Administrator or --foreground.",
+                        ok_down,
+                        ok_up,
+                    )
+                    return False
+                return True
             finally:
-                if orig_pos is not None:
-                    self._restore_window_pos(hwnd, orig_pos)
+                self._restore_window_pos(hwnd, orig_pos)
 
-    def _post_wheel_client(self, hwnd: int, client_x: int, client_y: int, delta: int) -> None:
+    def _post_wheel_client(self, hwnd: int, client_x: int, client_y: int, delta: int) -> bool:
         with self._window_pos_lock:
             self._post_activate(hwnd)
             orig_pos = self._align_window_under_cursor(hwnd, client_x, client_y)
+            if orig_pos is None:
+                return False
             try:
                 cursor = wintypes.POINT()
                 if self._user32.GetCursorPos(ctypes.byref(cursor)):
@@ -488,20 +538,23 @@ class Win32GameIO:
                     sx, sy = client_x, client_y
                 wparam = ctypes.c_uint16(delta).value << 16
                 lp = self._make_lparam(sx, sy)
-                self._user32.PostMessageW(hwnd, _WM_MOUSEWHEEL, wparam, lp)
-                time.sleep(0.02)
+                ok = bool(self._user32.PostMessageW(hwnd, _WM_MOUSEWHEEL, wparam, lp))
+                time.sleep(0.03)
+                self._drain_window_queue(hwnd)
+                return ok
             finally:
-                if orig_pos is not None:
-                    self._restore_window_pos(hwnd, orig_pos)
+                self._restore_window_pos(hwnd, orig_pos)
 
-    def _post_key(self, hwnd: int, vk: int) -> None:
+    def _post_key(self, hwnd: int, vk: int) -> bool:
         self._post_activate(hwnd)
         scan = int(self._user32.MapVirtualKeyW(vk, _MAPVK_VK_TO_VSC)) & 0xFF
         down_lp = 1 | (scan << 16)
         up_lp = 1 | (scan << 16) | (1 << 30) | (1 << 31)
-        self._user32.PostMessageW(hwnd, _WM_KEYDOWN, vk, down_lp)
-        time.sleep(random.uniform(0.045, 0.08))
-        self._user32.PostMessageW(hwnd, _WM_KEYUP, vk, up_lp)
+        ok_down = bool(self._user32.PostMessageW(hwnd, _WM_KEYDOWN, vk, down_lp))
+        time.sleep(random.uniform(0.05, 0.08))
+        ok_up = bool(self._user32.PostMessageW(hwnd, _WM_KEYUP, vk, up_lp))
+        self._drain_window_queue(hwnd)
+        return ok_down and ok_up
 
     def _prepare_input(self) -> WindowGeometry | None:
         if self.check_emergency_stop():
@@ -522,9 +575,8 @@ class Win32GameIO:
         cx = max(0, min(geom.width - 1, x + jx))
         cy = max(0, min(geom.height - 1, y + jy))
         if self.background_input:
-            self._post_click_client(geom.hwnd, cx, cy)
-        else:
-            self._send_mouse_click_screen(geom.left + cx, geom.top + cy)
+            return self._post_click_client(geom.hwnd, cx, cy)
+        self._send_mouse_click_screen(geom.left + cx, geom.top + cy)
         return True
 
     def wheel_client(self, x: int, y: int, delta: int) -> bool:
@@ -534,9 +586,8 @@ class Win32GameIO:
         cx = max(0, min(geom.width - 1, x))
         cy = max(0, min(geom.height - 1, y))
         if self.background_input:
-            self._post_wheel_client(geom.hwnd, cx, cy, delta)
-        else:
-            self._send_mouse_wheel_screen(geom.left + cx, geom.top + cy, delta)
+            return self._post_wheel_client(geom.hwnd, cx, cy, delta)
+        self._send_mouse_wheel_screen(geom.left + cx, geom.top + cy, delta)
         return True
 
     def drag_client(self, x1: int, y1: int, x2: int, y2: int, duration: float = 0.25) -> bool:
@@ -555,7 +606,6 @@ class Win32GameIO:
         if geom is None:
             return False
         if self.background_input:
-            self._post_key(geom.hwnd, _VK_ESCAPE)
-        else:
-            self._send_key_vk(_VK_ESCAPE)
+            return self._post_key(geom.hwnd, _VK_ESCAPE)
+        self._send_key_vk(_VK_ESCAPE)
         return True

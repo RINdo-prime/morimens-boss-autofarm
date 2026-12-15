@@ -90,6 +90,7 @@ class BossAutoFarmEngine:
         self._support_refreshes: int = 0
         self._support_picker_open: bool = False
         self._support_portrait_selected: bool = False
+        self._support_confirm_clicks: int = 0
         self._first_filtered_attempts: int = 0
         self._awaiting_support_after_boss: bool = False
         self._prep_unmatched_ticks: int = 0
@@ -336,6 +337,7 @@ class BossAutoFarmEngine:
         self._support_refreshes = 0
         self._support_picker_open = False
         self._support_portrait_selected = False
+        self._support_confirm_clicks = 0
         self._first_filtered_attempts = 0
         self._awaiting_support_after_boss = False
         self._prep_unmatched_ticks = 0
@@ -356,6 +358,7 @@ class BossAutoFarmEngine:
                 return StepReport(RunPhase.PRE_BATTLE_PREP, "wait:not_foreground", "Game window not foreground", scores)
             self._first_filtered_attempts += 1
             self._support_portrait_selected = True
+            self._support_confirm_clicks = 0
             return StepReport(
                 RunPhase.PRE_BATTLE_PREP,
                 f"click:first_filtered_support_{row_idx}",
@@ -369,6 +372,7 @@ class BossAutoFarmEngine:
             self._support_refreshes += 1
             self._first_filtered_attempts = 0
             self._support_portrait_selected = False
+            self._support_confirm_clicks = 0
             return StepReport(
                 RunPhase.PRE_BATTLE_PREP,
                 "click:support_refresh_btn",
@@ -511,16 +515,19 @@ class BossAutoFarmEngine:
                 scores,
             )
 
-        # 4. Support hire confirmation button ('上场'): ONLY click AFTER we selected a 神图 portrait!
+        # 4. Support hire confirmation button ('上场'): ONLY click AFTER we selected a support!
         if "support_confirm_btn" in matches and self._support_portrait_selected:
             self._unknown_since = None
             self._prep_unmatched_ticks = 0
             btn = matches["support_confirm_btn"]
             if not self._perform_click(*btn.click_xy):
                 return StepReport(RunPhase.PRE_BATTLE_PREP, "wait:not_foreground", "Game window not foreground", scores)
-            self._support_portrait_selected = False
-            self._first_filtered_attempts = 0
-            self._support_picker_open = False
+            self._support_confirm_clicks += 1
+            if self._support_confirm_clicks >= 3:
+                # If repeated confirm clicks did not close picker, clear selection and re-pick cleanly
+                self._support_portrait_selected = False
+                self._support_confirm_clicks = 0
+                self._first_filtered_attempts = 0
             return StepReport(
                 RunPhase.PRE_BATTLE_PREP,
                 "click:support_confirm_btn",
@@ -538,6 +545,7 @@ class BossAutoFarmEngine:
             if not self._perform_click(*btn.click_xy):
                 return StepReport(RunPhase.PRE_BATTLE_PREP, "wait:not_foreground", "Game window not foreground", scores)
             self._support_portrait_selected = True
+            self._support_confirm_clicks = 0
             return StepReport(
                 RunPhase.PRE_BATTLE_PREP,
                 f"click:{chosen_key}",
@@ -545,19 +553,26 @@ class BossAutoFarmEngine:
                 scores,
             )
 
-        # 6. Support picker active (refresh button visible or picker opened) -> pick / scroll / refresh / safe pause
-        if "support_refresh_btn" in matches or self._support_picker_open:
+        # 6. Support picker positively verified open ('刷新' visible) -> pick / scroll / refresh / safe pause
+        if "support_refresh_btn" in matches:
             self._unknown_since = None
             self._prep_unmatched_ticks = 0
+            self._support_picker_open = True
             if self.settings.support_select_mode == "first_filtered":
                 return self._run_first_filtered_support_pick(frame, matches, scores)
             return self._run_support_scroll_or_refresh(frame, matches, scores)
 
-        # 7. Boss detail enter ('挑战') / Support slot entry
+        # 7. Boss detail enter ('挑战') / Support slot entry ('助战')
+        # Checked BEFORE any unverified _support_picker_open fallback so laggy/missed '助战' clicks
+        # retry '助战' instead of blindly clicking party slots 1-3 on Team Prep!
         if "boss_enter_btn" in matches:
             self._unknown_since = None
             self._prep_unmatched_ticks = 0
             self._auto_confirmed_this_battle = False
+            self._support_picker_open = False
+            self._support_portrait_selected = False
+            self._support_confirm_clicks = 0
+            self._first_filtered_attempts = 0
             btn = matches["boss_enter_btn"]
             detail_card = self._scan_boss_detail_remaining(frame, btn)
 
@@ -633,11 +648,49 @@ class BossAutoFarmEngine:
         if "support_slot_btn" in matches:
             self._unknown_since = None
             self._prep_unmatched_ticks = 0
+            self._support_portrait_selected = False
+            self._support_confirm_clicks = 0
+            self._first_filtered_attempts = 0
             btn = matches["support_slot_btn"]
             if not self._perform_click(*btn.click_xy):
                 return StepReport(RunPhase.PRE_BATTLE_PREP, "wait:not_foreground", "Game window not foreground", scores)
             self._support_picker_open = True
             return StepReport(RunPhase.PRE_BATTLE_PREP, "click:support_slot_btn", "Opening support selection list", scores)
+
+        # 7b. Waiting for support picker to finish loading after clicking '助战'
+        if self._support_picker_open:
+            has_refresh_tpl = self.templates.load_rgb("support_refresh_btn") is not None
+            if has_refresh_tpl:
+                # Never blind-click while network/UI is still loading the support picker!
+                if self._unknown_since is None:
+                    self._unknown_since = now
+                elif now - self._unknown_since > self.settings.unknown_timeout_sec:
+                    saved = self._save_debug_frame(frame, "support_picker_timeout")
+                    return StepReport(
+                        RunPhase.PAUSED_ERROR,
+                        "pause:unknown_timeout",
+                        f"Support picker did not finish loading within {self.settings.unknown_timeout_sec}s; debug={saved}",
+                        scores,
+                    )
+                return StepReport(
+                    RunPhase.TRANSITION,
+                    "wait:support_picker_loading",
+                    "Waiting for support picker list to finish loading",
+                    scores,
+                )
+            # Only when user intentionally omitted support_refresh_btn.png: allow settle ticks before fallback
+            self._prep_unmatched_ticks += 1
+            if self._prep_unmatched_ticks < 2:
+                return StepReport(
+                    RunPhase.TRANSITION,
+                    "wait:support_picker_loading",
+                    "Waiting for support picker list to settle",
+                    scores,
+                )
+            self._unknown_since = None
+            if self.settings.support_select_mode == "first_filtered":
+                return self._run_first_filtered_support_pick(frame, matches, scores)
+            return self._run_support_scroll_or_refresh(frame, matches, scores)
 
         # 8. In battle: AUTO ON / AUTO OFF (compare color_diff & score when both hit)
         if "auto_on" in matches or "auto_off" in matches:

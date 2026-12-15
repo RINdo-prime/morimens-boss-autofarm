@@ -237,6 +237,7 @@ class WindowsOcrWorker:
 
 _LOCKED_KEYWORDS = ("解锁", "解鎖", "達成後", "达成后", "未解锁", "未開放", "未开放")
 _EXHAUSTED_KEYWORDS = ("已领完", "已領完", "已满", "已滿", "无剩余", "無剩餘", "已达成上限", "已達成上限")
+_NON_HUB_HEADER_KEYWORDS = ("队伍", "隊伍", "编队", "編隊", "信息", "資訊", "唤醒体", "喚醒體", "助战", "助戰")
 _FRACTION_RE = re.compile(r"(\d+)\s*/\s*(\d+)")
 
 EVENT_DISPLAY_NAMES = {
@@ -249,6 +250,8 @@ def detect_event_hub_from_text(header_text: str, event_mode: str = "auto") -> st
     """Detect whether the top-left header belongs to 诸世垂临 (zhushi) or 群星阖眼 (qunxing)."""
     compact = re.sub(r"\s+", "", header_text).strip()
     if not compact:
+        return None
+    if any(kw in compact for kw in _NON_HUB_HEADER_KEYWORDS):
         return None
 
     is_zhushi = any(kw in compact for kw in ("诸世垂临", "諸世垂臨", "诸世垂", "世垂临", "諸世垂", "世垂臨"))
@@ -270,10 +273,14 @@ def detect_event_hub_title(
 ) -> str | None:
     """Crop top-left event title band and detect 诸世垂临 / 群星阖眼 via zh-Hans-CN OCR."""
     frame_h, frame_w = frame_rgb.shape[:2]
-    # Primary tight band avoids top-left FPS/CPU overlays; fallback slightly taller band if empty
-    for y1_r, y2_r in ((0.035, 0.135), (0.0, 0.15)):
-        crop = Image.fromarray(frame_rgb).crop((0, int(frame_h * y1_r), int(frame_w * 0.26), int(frame_h * y2_r)))
+    # Primary tight band avoids top-left FPS/CPU overlays while spanning wide enough (0.36)
+    # to include Team Prep breadcrumb text ('队伍4 队伍信息') so Team Prep is never misclassified as Hub.
+    for y1_r, y2_r in ((0.030, 0.135), (0.0, 0.15)):
+        crop = Image.fromarray(frame_rgb).crop((0, int(frame_h * y1_r), int(frame_w * 0.36), int(frame_h * y2_r)))
         text = ocr.recognize(crop, lang="zh-Hans-CN")
+        compact = re.sub(r"\s+", "", text).strip()
+        if any(kw in compact for kw in _NON_HUB_HEADER_KEYWORDS):
+            return None
         found = detect_event_hub_from_text(text, event_mode=event_mode)
         if found is not None:
             return found

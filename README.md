@@ -89,9 +89,10 @@ flowchart LR
 
 | 现象 | 原因与解决方法 |
 | :--- | :--- |
-| 双击 `.bat` 提示 `python 不是内部或外部命令` | 未安装 Python 或安装时忘勾 `Add python.exe to PATH`。重新运行 Python 安装包勾选加入 PATH 后重启电脑即可。 |
+| 双击 `.bat` 提示 `python 不是内部或外部命令` 或按任意键窗口消失 | 未安装 Python、安装时忘勾 `Add python.exe to PATH`，或未先运行 **`一键安装依赖.bat`**。脚本现已自动兼容 `python` 与 `py -3` 并会在关闭前打印具体报错原因与日志路径。 |
 | 挂机没反应 / 日志报 `wait:window_unavailable` | 游戏窗口被最小化了，或窗口标题不是 `忘卻前夜 Morimens`。还原游戏窗口（允许被其他软件遮挡，但不能最小化）。 |
-| 后台模式偶发点不动游戏按钮 | 可先尝试把游戏切成 `1280×720` 窗口模式；若仍受显卡/系统影响，可用命令行加 `--foreground` 切回传统前台点击模式（或将 `config/settings.json` 中 `background_input` 改为 `false`）。 |
+| 后台模式偶发点不动游戏按钮 | 若游戏以管理员权限启动，请**右键以管理员身份运行** `.bat`；也可切成 `1280×720` 窗口模式，或命令行加 `--foreground` 切回前台点击模式（或在 `config/settings.json` 中将 `background_input` 改为 `false`）。 |
+| 网络较卡时点助战/切换界面节奏太快 | 脚本现已强制等待「选择助战」列表加载完毕后再选人，不会误点编队唤醒体；如需手动放慢每步点击间隔，可修改 `config/settings.json` 中的 `click_cooldown_sec`（默认 `1.2` 秒，可调为 `2.0`~`3.0`）与 `poll_interval_sec`（默认 `0.8` 秒），或启动时加 `--cooldown 2.5`。 |
 | 助战页没选到人 / 点进了角色详情 | 请确认游戏内已开启 **`筛选唤醒体`**，且游戏画面为标准 16:9 比例。脚本默认点击助战第 1 行左侧安全空白区 `(0.385, 0.287)`，已避开左侧头像详情与右侧命轮图标。 |
 | 遇到异常自动暂停了怎么排查 | 查看 `logs/` 下最新的 `run_*.log`，异常停机时会自动保存现场截图到 `logs/debug/`，对照截图即可定位卡在哪一步。 |
 
@@ -114,7 +115,10 @@ python main.py --bosses 2,3,4
 python main.py --max-runs 10
 python main.py --event qunxing     # auto(默认双活动) | qunxing | zhushi
 
-# 4. 临时切回传统前台 SendInput 点击模式（会移动鼠标并置前游戏）
+# 4. 网络较卡时调大每步点击冷却间隔（单位：秒）
+python main.py --cooldown 2.5 --poll 1.2
+
+# 5. 临时切回传统前台 SendInput 点击模式（会移动鼠标并置前游戏）
 python main.py --foreground
 ```
 
@@ -123,6 +127,8 @@ python main.py --foreground
 | 参数 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `background_input` | `true` | `true` = 后台不抢鼠标 (`PostMessageWithWindowPos`)；`false` = 前台模拟鼠标 |
+| `click_cooldown_sec` | `1.2` | 每次点击后的最小冷却间隔秒数，网络较卡可调大至 `2.0`~`3.0` |
+| `poll_interval_sec` | `0.8` | 每轮截屏与状态检测的间隔秒数 |
 | `event_mode` | `"auto"` | `"auto"` 自动识别群星阖眼与诸世垂临；可限定 `"qunxing"` / `"zhushi"` |
 | `support_select_mode` | `"first_filtered"` | `"first_filtered"` 直选游戏内筛选后的第 1 位；`"match_portrait"` 按头像模板匹配 |
 | `boss_order` | `[1, 2, 3, 4]` | 从左到右的 4 张 Boss 卡刷取优先级 |
