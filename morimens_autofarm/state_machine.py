@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -22,7 +22,7 @@ from morimens_autofarm.ocr import (
     parse_boss_card_texts,
     scan_hub_bosses,
 )
-from morimens_autofarm.vision import MatchResult, TemplateLibrary, find_template
+from morimens_autofarm.vision import MatchResult, TemplateLibrary, find_auto_off_candidate, find_template
 from morimens_autofarm.win32_io import EmergencyStopError, GameIO
 
 logger = logging.getLogger(__name__)
@@ -84,6 +84,8 @@ class BossAutoFarmEngine:
         self._last_click_at: float = -1e9
         self._last_auto_click_at: float = -1e9
         self._auto_confirmed_this_battle: bool = False
+        self._auto_clicks = 0
+        self._auto_candidate: MatchResult | None = None
         self._battle_start_time: float | None = None
         self._unknown_since: float | None = None
         self._support_scrolls: int = 0
@@ -424,6 +426,21 @@ class BossAutoFarmEngine:
             scores,
         )
 
+    def _auto_diagnostics(self, frame: np.ndarray) -> str:
+        if self._battle_start_time is None:
+            return "no active battle"
+        fields = [f"frame={frame.shape[1]}x{frame.shape[0]}", f"auto_clicks={self._auto_clicks}",
+                  f"confirmed={self._auto_confirmed_this_battle}"]
+        for key in ("auto_off", "auto_on"):
+            spec = self.templates.get_spec(key)
+            tpl = self.templates.load_rgb(key)
+            if spec is not None and tpl is not None:
+                # Report rejected candidates too. These never enter the action path.
+                best = find_template(frame, tpl, replace(spec, threshold=0.0, color_check=False))
+                if best:
+                    fields.append(f"{key}(score={best.score:.3f},diff={best.color_diff:.1f})")
+        return " ".join(fields)
+
     def step(self) -> StepReport:
         if self.io.check_emergency_stop():
             raise EmergencyStopError("Emergency stop triggered (F8 or top-left corner)")
@@ -432,6 +449,8 @@ class BossAutoFarmEngine:
         if now - self._last_click_at < self.settings.click_cooldown_sec:
             return StepReport(RunPhase.TRANSITION, "wait:click_cooldown", "Waiting click cooldown", {})
 
+        previous_candidate = self._auto_candidate
+        self._auto_candidate = None
         try:
             frame = self.io.capture_client()
         except RuntimeError as exc:
@@ -508,6 +527,7 @@ class BossAutoFarmEngine:
             self._battle_start_time = now
             self._last_auto_click_at = -1e9
             self._auto_confirmed_this_battle = False
+            self._auto_clicks = 0
             return StepReport(
                 RunPhase.PRE_BATTLE_PREP,
                 "click:start_battle_btn",
@@ -568,6 +588,7 @@ class BossAutoFarmEngine:
         if "boss_enter_btn" in matches:
             self._unknown_since = None
             self._prep_unmatched_ticks = 0
+            self._battle_start_time = None
             self._auto_confirmed_this_battle = False
             self._support_picker_open = False
             self._support_portrait_selected = False
@@ -692,6 +713,20 @@ class BossAutoFarmEngine:
                 return self._run_first_filtered_support_pick(frame, matches, scores)
             return self._run_support_scroll_or_refresh(frame, matches, scores)
 
+        # After 调查, two stable samples can identify battle even during dim animations.
+        # The AUTO latch below prevents toggling a previously confirmed button.
+        if not matches and self._battle_entered_since_hub and self._battle_start_time is not None:
+            candidate = find_auto_off_candidate(frame, self.templates)
+            if candidate is not None:
+                scores["auto_off_candidate"] = candidate.score
+                if previous_candidate and all(
+                    abs(a - b) <= 2 for a, b in zip(candidate.bbox, previous_candidate.bbox)
+                ):
+                    matches["auto_off"] = candidate
+                    scores["auto_off"] = candidate.score
+                else:
+                    self._auto_candidate = candidate
+
         # 8. In battle: AUTO ON / AUTO OFF (compare color_diff & score when both hit)
         if "auto_on" in matches or "auto_off" in matches:
             self._unknown_since = None
@@ -703,7 +738,7 @@ class BossAutoFarmEngine:
                 return StepReport(
                     RunPhase.PAUSED_ERROR,
                     "pause:battle_timeout",
-                    f"Battle exceeded {self.settings.battle_timeout_sec}s; debug={saved}",
+                    f"Battle exceeded {self.settings.battle_timeout_sec}s; {self._auto_diagnostics(frame)}; debug={saved}",
                     scores,
                 )
             auto_is_on = "auto_on" in matches
@@ -726,9 +761,12 @@ class BossAutoFarmEngine:
                 return StepReport(RunPhase.IN_BATTLE, "wait:auto_cooldown", "Waiting after AUTO click", scores)
             btn = matches["auto_off"]
             if not self._perform_click(*btn.click_xy):
-                return StepReport(RunPhase.IN_BATTLE, "wait:not_foreground", "Game window not foreground", scores)
+                return StepReport(RunPhase.IN_BATTLE, "wait:auto_input_failed", "AUTO OFF detected; click failed", scores)
             self._last_auto_click_at = now
-            return StepReport(RunPhase.IN_BATTLE, "click:auto_off", "Enabling AUTO battle", scores)
+            self._auto_clicks += 1
+            source = "two-frame" if "auto_off_candidate" in scores else "template"
+            return StepReport(RunPhase.IN_BATTLE, "click:auto_off",
+                              f"Enabling AUTO battle ({source}, score={btn.score:.3f}, diff={btn.color_diff:.1f})", scores)
 
         # 9. Settlement screens
         settlement_keys = sorted(k for k in matches if k.startswith("settlement_"))
@@ -755,6 +793,7 @@ class BossAutoFarmEngine:
             detected_hub = self._detect_hub_via_ocr(frame)
 
         if detected_hub is not None:
+            self._auto_candidate = None
             event_label = EVENT_DISPLAY_NAMES.get(detected_hub, detected_hub)
             self._unknown_since = None
             self._battle_start_time = None
@@ -901,9 +940,12 @@ class BossAutoFarmEngine:
             return StepReport(
                 RunPhase.PAUSED_ERROR,
                 "pause:unknown_timeout",
-                f"Unknown screen exceeded {self.settings.unknown_timeout_sec}s; debug={saved}",
+                f"Unknown screen exceeded {self.settings.unknown_timeout_sec}s; {self._auto_diagnostics(frame)}; debug={saved}",
                 scores,
             )
+        if self._auto_candidate is not None:
+            return StepReport(RunPhase.TRANSITION, "wait:auto_candidate",
+                              f"Rechecking dim AUTO lettering (score={self._auto_candidate.score:.3f})", scores)
         return StepReport(RunPhase.TRANSITION, "wait:transition", "Waiting for recognizable screen", scores)
 
     def run(self, stop_event: threading.Event | None = None) -> RunStats:

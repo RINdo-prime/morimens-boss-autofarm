@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -215,3 +215,29 @@ def find_template(
 ) -> MatchResult | None:
     matches = find_all_matches(frame_rgb, template_rgb, spec, max_results=1)
     return matches[0] if matches else None
+
+
+def _stroke_response(gray: np.ndarray) -> np.ndarray:
+    # A two-pixel Laplacian suppresses slow background gradients around the letters.
+    return (4 * gray[2:-2, 2:-2] - gray[:-4, 2:-2] - gray[4:, 2:-2]
+            - gray[2:-2, :-4] - gray[2:-2, 4:])
+
+
+def find_auto_off_candidate(frame: np.ndarray, library: TemplateLibrary) -> MatchResult | None:
+    """Propose a dim AUTO only when its lettering survives a background change."""
+    spec = library.get_spec("auto_off")
+    tpl = library.load_rgb("auto_off")
+    if spec is None or tpl is None or not spec.color_check:
+        return None
+    candidate = find_template(frame, tpl, replace(spec, threshold=0.65))
+    if candidate is None or candidate.score >= spec.threshold:
+        return None
+    x1, y1, x2, y2 = candidate.bbox
+    patch = _to_gray(frame[y1:y2, x1:x2])
+    if min(patch.shape) < 10:
+        return None
+    ref = _to_gray(_rescale_template(tpl, spec, frame.shape[1], frame.shape[0]))
+    if abs(np.percentile(patch, 96) - np.percentile(ref, 96)) > 22:
+        return None
+    score = match_template_zncc(_stroke_response(patch), _stroke_response(ref))[0, 0]
+    return candidate if score >= 0.87 else None

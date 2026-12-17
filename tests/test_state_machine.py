@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import numpy as np
+import pytest
 from PIL import Image
 
 from morimens_autofarm.config import (
@@ -11,6 +12,7 @@ from morimens_autofarm.config import (
     SettingsConfig,
     TemplateSpec,
     default_boss_slots,
+    load_calibration,
 )
 from morimens_autofarm.ocr import BossCardInfo, BossCardState
 from morimens_autofarm.state_machine import BossAutoFarmEngine, RunPhase
@@ -646,6 +648,87 @@ def test_auto_confirmed_latch_prevents_mid_battle_dark_flash_retoggle(tmp_path: 
     assert r2.phase == RunPhase.IN_BATTLE
     assert r2.action == "wait:auto_already_confirmed"
     assert io.actions == []
+
+
+@pytest.mark.parametrize("width,height", [(1280, 720), (1920, 1066), (1920, 1080), (2560, 1440)])
+def test_auto_tinted_background_needs_battle_and_stable_glyphs(width, height):
+    # Synthetic battle backgrounds, using the actual release templates and ROIs.
+    config = Path(__file__).resolve().parents[1] / "config"
+    cal = load_calibration(config / "calibration.json")
+    keys = ("auto_on", "auto_off", "start_battle_btn", "settlement_1")
+    lib = TemplateLibrary(config / "templates", {k: cal.templates[k] for k in keys})
+    io = FakeGameIO(width, height)
+    clock = FakeClock()
+    engine = BossAutoFarmEngine(io, FakeOCR(), SettingsConfig(), cal, lib, clock=clock)
+
+    def render(key, tint=False, offset=0):
+        io.frame.fill(0)
+        tpl = Image.fromarray(lib.load_rgb(key))
+        size = round(tpl.width * width / 2560), round(tpl.height * height / 1440)
+        patch = np.asarray(tpl.resize(size, Image.Resampling.BICUBIC))
+        if tint:
+            # Simulate a warm gradient showing through the darker parts of the UI.
+            opacity = np.clip((patch @ [0.299, 0.587, 0.114] - 50) / 80, 0, 1)
+            gradient = np.linspace(120, 0, size[0])[None, :, None] * [1, 0.6, 0.2]
+            patch = np.clip(patch + gradient * (1 - opacity[:, :, None]), 0, 255)
+        if key.startswith("auto"):
+            x, y = round(width * 0.027) + offset, round(width * 0.383)
+        else:
+            x, y = round(width * 0.74), round(io.height * 0.82)
+        io.frame[y:y + size[1], x:x + size[0]] = patch
+        clock.advance(2)
+        return x + size[0] // 2, y + size[1] // 2
+
+    render("auto_off", tint=True)
+    assert engine.step().action == "wait:transition"
+    assert engine.step().action == "wait:transition"
+    assert not io.actions
+    render("start_battle_btn")
+    assert engine.step().action == "click:start_battle_btn"
+    render("auto_off", tint=True, offset=10)
+    assert engine.step().action == "wait:auto_candidate"
+    expected = render("auto_off", tint=True)
+    assert engine.step().action == "wait:auto_candidate"
+    io.frame.fill(0)
+    assert engine.step().action == "wait:transition"
+    render("auto_off", tint=True)
+    assert engine.step().action == "wait:auto_candidate"
+    clock.advance(1)
+    assert engine.step().action == "click:auto_off"
+    assert io.actions[-1] == ("click", *expected)
+    render("auto_on")
+    assert engine.step().action == "wait:in_battle_auto_on"
+    render("auto_off", tint=True)
+    for _ in range(4):
+        clock.advance(13)
+        assert engine.step().action == "wait:auto_candidate"
+        clock.advance(1)
+        assert engine.step().action == "wait:auto_already_confirmed"
+    assert len(io.actions) == 2
+    io.frame.fill(0)
+    assert engine.step().action == "wait:transition"
+    clock.advance(46)
+    report = engine.step()
+    assert report.action == "pause:unknown_timeout"
+    assert "auto_clicks=1 confirmed=True" in report.detail
+    assert "auto_off(score=" in report.detail and "auto_on(score=" in report.detail
+
+
+@pytest.mark.parametrize("click_ok", [True, False])
+def test_auto_timeout_reports_click_and_confirmation_state(tmp_path, monkeypatch, click_ok):
+    screen = {"start_battle_btn": _make_match("start_battle_btn", 1000, 600)}
+    engine, io, clock = _make_engine(tmp_path, monkeypatch, lambda: screen)
+    assert engine.step().action == "click:start_battle_btn"
+    if not click_ok:
+        monkeypatch.setattr(io, "click_client", lambda *args: False)
+    screen.clear()
+    screen["auto_off"] = _make_match("auto_off", 1180, 80)
+    assert engine.step().action == ("click:auto_off" if click_ok else "wait:auto_input_failed")
+    clock.advance(601)
+    report = engine.step()
+    assert report.action == "pause:battle_timeout"
+    assert f"auto_clicks={int(click_ok)} confirmed=False" in report.detail
+    assert len(io.actions) == 1 + int(click_ok)
 
 
 def test_state_machine_recognizes_qunxing_hub_via_ocr_without_template(tmp_path: Path, monkeypatch):
