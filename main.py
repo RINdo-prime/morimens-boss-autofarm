@@ -232,6 +232,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"完成局数: {stats.runs_completed} | 战败次数: {stats.defeats}")
         if stats.last_boss_remaining:
             print("最近一次扫描剩余掉落次数:", stats.last_boss_remaining)
+        if stats.pause_reason:
+            print(f"脚本已暂停 ({stats.pause_reason})，请查看日志：{log_file}")
+            return 4
         return 0
     except Exception as exc:
         tb = traceback.format_exc()

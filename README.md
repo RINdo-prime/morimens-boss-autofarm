@@ -92,11 +92,15 @@ flowchart LR
 | 双击 `.bat` 提示 `python 不是内部或外部命令` 或按任意键窗口消失 | 未安装 Python、安装时忘勾 `Add python.exe to PATH`，或未先运行 **`一键安装依赖.bat`**。脚本现已自动兼容 `python` 与 `py -3` 并会在关闭前打印具体报错原因与日志路径。 |
 | 挂机没反应 / 日志报 `wait:window_unavailable` | 游戏窗口被最小化了，或窗口标题不是 `忘卻前夜 Morimens`。还原游戏窗口（允许被其他软件遮挡，但不能最小化）。 |
 | 后台模式偶发点不动游戏按钮 | 若游戏以管理员权限启动，请**右键以管理员身份运行** `.bat`；也可切成 `1280×720` 窗口模式，或命令行加 `--foreground` 切回前台点击模式（或在 `config/settings.json` 中将 `background_input` 改为 `false`）。 |
-| 进战后没点 AUTO，日志出现 timeout | 先看末行。`pause:unknown_timeout` 表示持续未识别画面（默认 45 秒），`pause:battle_timeout` 表示战斗超时（默认 600 秒）。两者都会结束本次运行。请保留最后一次 `click:start_battle_btn` 到超时的日志和同时间的调试截图，分享前遮住 UID。 |
+| 日志出现 `pause:unknown_timeout` 或 `pause:battle_timeout` | 前者表示持续未识别画面（默认 45 秒），后者表示战斗超时（默认 600 秒）。请保留末行中的版本、`last=` 所示上一步、最后 60 行日志和 `debug=` 指向的截图，分享前遮住 UID。 |
+| `wait:network_loading` 或 `pause:network_timeout` | 超时检查识别到「网络通信中」后，最多额外等待一次，默认总计 90 秒。恢复后自动继续，仍未恢复请检查连接。识别中文提示依赖 Windows 中文 OCR，未识别的界面按普通超时处理。 |
+| `pause:sync_lost` 或 `pause:update_required` | 游戏失去同步时请重新登录，提示更新时请重启游戏完成更新。返回活动页后再启动脚本。 |
+| `wait:capture_blocked` 或 `pause:capture_blocked` | 抓屏失败，请将游戏窗口切到前台并保持可见。持续失败时脚本会停止，不会保存无效画面。 |
 | 如何判断 AUTO 是否点亮 | `wait:auto_candidate` 表示正在复核文字轮廓，`wait:auto_input_failed` 表示输入失败，`click:auto_off` 表示已尝试开启，`wait:in_battle_auto_on` 表示识别到点亮。演练模式不会发送点击。 |
+| AUTO 已亮，但日志显示 `confirmed=False` | 检查 `auto_on` 后的诊断。`missing_spec` 表示缺少校准条目，`missing_file` 表示缺图片，`invalid_roi` 表示搜索区域无法容纳模板。请将完整发行包解压到新目录，先用默认配置测试。若手动校准，请分别采集灰色和亮色 AUTO 的文字，尽量排除场景背景。 |
 | 网络较卡时点助战/切换界面节奏太快 | 脚本现已强制等待「选择助战」列表加载完毕后再选人，不会误点编队唤醒体；如需手动放慢每步点击间隔，可修改 `config/settings.json` 中的 `click_cooldown_sec`（默认 `1.2` 秒，可调为 `2.0`~`3.0`）与 `poll_interval_sec`（默认 `0.8` 秒），或启动时加 `--cooldown 2.5`。 |
 | 助战页没选到人 / 点进了角色详情 | 请确认游戏内已开启 **`筛选唤醒体`**，且游戏画面为标准 16:9 比例。脚本默认点击助战第 1 行左侧安全空白区 `(0.385, 0.287)`，已避开左侧头像详情与右侧命轮图标。 |
-| 遇到异常自动暂停了怎么排查 | 查看 `logs/` 下最新的 `run_*.log`，异常停机时会自动保存现场截图到 `logs/debug/`，对照截图即可定位卡在哪一步。 |
+| 遇到异常自动暂停了怎么排查 | 查看 `logs/` 下最新的 `run_*.log`。如果日志里有 `debug=` 路径，可打开对应截图检查卡在哪一步。 |
 
 ---
 

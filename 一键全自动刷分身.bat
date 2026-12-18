@@ -30,6 +30,9 @@ set "EXIT_CODE=%ERRORLEVEL%"
 echo.
 if "%EXIT_CODE%"=="0" (
     echo [已结束] 脚本已正常退出，按任意键关闭此窗口...
+) else if "%EXIT_CODE%"=="4" (
+    echo [已暂停] 请按照上方提示处理，或查看 logs 目录下的最新日志。
+    echo 按任意键关闭此窗口...
 ) else (
     echo [异常退出] 脚本退出码=%EXIT_CODE%，请查看上方提示或 logs\ 下最新日志。
     echo 若提示缺少 numpy 或 PIL，请先双击运行「一键安装依赖.bat」。

@@ -214,7 +214,20 @@ def find_template(
     spec: TemplateSpec,
 ) -> MatchResult | None:
     matches = find_all_matches(frame_rgb, template_rgb, spec, max_results=1)
+    if not matches and spec.ref_width > 0 and spec.ref_height > 0:
+        # A maximized window can lose height to the title bar and taskbar.
+        # Try uniform UI scaling within the same ROI, keeping both thresholds.
+        h, w = frame_rgb.shape[:2]
+        sx, sy = w / spec.ref_width, h / spec.ref_height
+        if 1.02 <= max(sx, sy) / min(sx, sy) <= 1.10:
+            scale = min(sx, sy)
+            uniform = replace(spec, ref_width=round(w / scale), ref_height=round(h / scale))
+            matches = find_all_matches(frame_rgb, template_rgb, uniform, max_results=1)
     return matches[0] if matches else None
+
+
+def _matched_gray(tpl: np.ndarray, w: int, h: int) -> np.ndarray:
+    return _to_gray(np.asarray(Image.fromarray(tpl).resize((w, h), Image.Resampling.BICUBIC)))
 
 
 def _stroke_response(gray: np.ndarray) -> np.ndarray:
@@ -236,8 +249,38 @@ def find_auto_off_candidate(frame: np.ndarray, library: TemplateLibrary) -> Matc
     patch = _to_gray(frame[y1:y2, x1:x2])
     if min(patch.shape) < 10:
         return None
-    ref = _to_gray(_rescale_template(tpl, spec, frame.shape[1], frame.shape[0]))
+    ref = _matched_gray(tpl, x2 - x1, y2 - y1)
     if abs(np.percentile(patch, 96) - np.percentile(ref, 96)) > 22:
         return None
     score = match_template_zncc(_stroke_response(patch), _stroke_response(ref))[0, 0]
     return candidate if score >= 0.87 else None
+
+
+def find_lit_auto_candidate(
+    frame: np.ndarray, library: TemplateLibrary, clicked: MatchResult
+) -> MatchResult | None:
+    """Look for brightened lettering at the last OFF hit. Never a click target."""
+    tpl = library.load_rgb("auto_off")
+    x1, y1, x2, y2 = clicked.bbox
+    w, h = x2 - x1, y2 - y1
+    if tpl is None or min(w, h) < 10:
+        return None
+    ref = _matched_gray(tpl, w, h)
+    ink = ref >= 120
+    if np.count_nonzero(ink) < 32:
+        return None
+    # The enabled label can shift slightly when the glow appears.
+    left, top = max(0, x1 - 3), max(0, y1 - 3)
+    area = _to_gray(frame[top:y2 + 3, left:x2 + 3])
+    # Suppress background pixels separately for the dim and illuminated text.
+    # The shipped OFF strokes peak near 143 and the ON strokes near 254.
+    scores = match_template_zncc(np.clip(area - 185, 0, 55), np.clip(ref - 95, 0, 45))
+    if not scores.size or scores.max() < 0.85:
+        return None
+    dy, dx = np.unravel_index(scores.argmax(), scores.shape)
+    patch = area[dy:dy + h, dx:dx + w]
+    bright = float(np.median(patch[ink]))
+    if bright < 205 or bright - np.median(ref[ink]) < 55 or bright - np.median(patch) < 65:
+        return None
+    x, y = left + int(dx), top + int(dy)
+    return replace(clicked, name="auto_on", score=float(scores.max()), bbox=(x, y, x + w, y + h))

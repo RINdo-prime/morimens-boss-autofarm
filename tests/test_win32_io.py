@@ -1,5 +1,27 @@
+import numpy as np
 import pytest
 from morimens_autofarm.win32_io import EmergencyStopError, Win32GameIO, WindowGeometry
+
+
+@pytest.mark.parametrize("foreground", [False, True])
+def test_no_desktop_capture_behind_other_windows(monkeypatch, foreground):
+    io = Win32GameIO("FakeGame", background_input=True)
+    monkeypatch.setattr(io, "find_window", lambda: WindowGeometry(123, 0, 0, 100, 80))
+    monkeypatch.setattr(io, "is_foreground", lambda: foreground)
+    calls = []
+
+    def capture(hwnd, geom, via_print_window):
+        calls.append(via_print_window)
+        return np.full((80, 100, 3), 0 if via_print_window else 255, dtype=np.uint8)
+
+    monkeypatch.setattr(io, "_capture_dc_rect", capture)
+    if foreground:
+        assert io.capture_client().max() == 255
+        assert calls == [True, False]
+    else:
+        with pytest.raises(RuntimeError, match="PrintWindow"):
+            io.capture_client()
+        assert calls == [True]
 
 
 def test_click_and_wheel_refuse_input_when_not_foreground(monkeypatch):

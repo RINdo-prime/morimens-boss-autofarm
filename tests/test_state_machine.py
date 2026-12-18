@@ -17,7 +17,7 @@ from morimens_autofarm.config import (
 from morimens_autofarm.ocr import BossCardInfo, BossCardState
 from morimens_autofarm.state_machine import BossAutoFarmEngine, RunPhase
 from morimens_autofarm.vision import MatchResult, TemplateLibrary
-from morimens_autofarm.win32_io import WindowGeometry
+from morimens_autofarm.win32_io import CaptureBlockedError, WindowGeometry
 
 
 class FakeClock:
@@ -714,6 +714,84 @@ def test_auto_tinted_background_needs_battle_and_stable_glyphs(width, height):
     assert "auto_off(score=" in report.detail and "auto_on(score=" in report.detail
 
 
+@pytest.mark.parametrize("mode", ["complete", "missing_spec", "missing_file", "invalid_roi"])
+def test_auto_on_2560x1369_uniform_scale_and_missing_template(mode):
+    from dataclasses import replace
+
+    config = Path(__file__).resolve().parents[1] / "config"
+    cal = load_calibration(config / "calibration.json")
+    specs = {k: cal.templates[k] for k in ("auto_on", "auto_off", "start_battle_btn", "settlement_1")}
+    if mode == "missing_spec":
+        del specs["auto_on"]
+    elif mode == "missing_file":
+        specs["auto_on"] = replace(specs["auto_on"], filename="absent.png")
+    elif mode == "invalid_roi":
+        specs["auto_on"] = replace(specs["auto_on"], search_roi=NormRect(0, 0, .01, .01))
+    lib = TemplateLibrary(config / "templates", specs)
+    io = FakeGameIO(2560, 1369)
+    clock = FakeClock()
+    engine = BossAutoFarmEngine(io, FakeOCR(), SettingsConfig(), cal, lib, clock=clock)
+
+    def show(key, x=72, y=923):
+        io.frame.fill(0)
+        with Image.open(config / "templates" / f"{key}.png") as tpl:
+            size = tuple(round(v * 1369 / 1440) for v in tpl.size)
+            io.frame[y:y+size[1], x:x+size[0]] = tpl.convert("RGB").resize(size, Image.Resampling.BICUBIC)
+        clock.advance(4)
+        return engine.step()
+
+    assert show("start_battle_btn", 1900, 1120).action == "click:start_battle_btn"
+    assert show("auto_off").action == "click:auto_off"
+    assert show("auto_off").action == "click:auto_off"
+    if mode != "complete":
+        assert f"auto_on={mode}" in engine._auto_diagnostics(io.frame)
+        assert show("auto_on", x=165).action == "wait:transition"
+        assert show("auto_on").action == "wait:auto_candidate"
+        io.frame.fill(255)
+        assert engine.step().action == "wait:transition"
+        assert show("auto_on").action == "wait:auto_candidate"
+    assert show("auto_on").action == "wait:in_battle_auto_on"
+    clock.advance(46)
+    assert engine.step().action == "wait:in_battle_auto_on"
+    assert show("auto_off").action == "wait:auto_already_confirmed"
+    assert len(io.actions) == 3
+
+
+def test_large_custom_auto_crop_with_changed_background(tmp_path):
+    from dataclasses import replace
+    from morimens_autofarm.vision import find_template
+
+    # Simulated extra scenery above and below a user's OFF selection.
+    config = Path(__file__).resolve().parents[1] / "config"
+    cal = load_calibration(config / "calibration.json")
+    spec = replace(cal.templates["auto_off"], ref_height=1369)
+    labels = []
+    for key in ("auto_off", "auto_on"):
+        with Image.open(config / "templates" / f"{key}.png") as tpl:
+            labels.append(np.asarray(tpl.convert("RGB").resize((98, 30), Image.Resampling.BICUBIC)))
+    off, on = labels
+    crop = np.pad(off, ((30, 30), (0, 0), (0, 0)), constant_values=45)
+    Image.fromarray(crop).save(tmp_path / "auto_off.png")
+    lib = TemplateLibrary(tmp_path, {"auto_off": spec})
+    io = FakeGameIO(2560, 1369)
+    clock = FakeClock()
+    engine = BossAutoFarmEngine(io, FakeOCR(), SettingsConfig(), cal, lib, clock=clock)
+    io.frame[893:983, 72:170] = crop
+    for _ in range(2):
+        assert engine.step().action == "click:auto_off"
+        clock.advance(4)
+    io.frame[893:923, 72:170] = 177
+    io.frame[923:953, 72:170] = on
+    best = find_template(io.frame, crop, replace(spec, threshold=0, color_check=False))
+    assert 0.4 < best.score < 0.5
+    assert engine.step().action == "wait:auto_candidate"
+    clock.advance(2)
+    assert engine.step().action == "wait:in_battle_auto_on"
+    clock.advance(46)
+    assert engine.step().action == "wait:in_battle_auto_on"
+    assert len(io.actions) == 2
+
+
 @pytest.mark.parametrize("click_ok", [True, False])
 def test_auto_timeout_reports_click_and_confirmation_state(tmp_path, monkeypatch, click_ok):
     screen = {"start_battle_btn": _make_match("start_battle_btn", 1000, 600)}
@@ -729,6 +807,103 @@ def test_auto_timeout_reports_click_and_confirmation_state(tmp_path, monkeypatch
     assert report.action == "pause:battle_timeout"
     assert f"auto_clicks={int(click_ok)} confirmed=False" in report.detail
     assert len(io.actions) == 1 + int(click_ok)
+
+
+@pytest.mark.parametrize("picker", [False, True])
+def test_network_wait_recovers_without_blind_clicks(tmp_path, monkeypatch, picker):
+    key = "support_slot_btn" if picker else "start_battle_btn"
+    screen = {key: _make_match(key, 1000, 600)}
+    Image.new("RGB", (40, 20)).save(tmp_path / "ref.png")
+    engine, io, clock = _make_engine(tmp_path, monkeypatch, lambda: screen)
+    assert engine.step().action == f"click:{key}"
+    screen.clear()
+    monkeypatch.setattr(engine.ocr, "recognize", lambda *a, **kw: "网 络 通 信 中，请稍候")
+    engine.step()
+    clock.advance(46)
+    assert engine.step().action == "wait:network_loading"
+    clock.advance(18)
+    assert engine.step().action == "wait:network_loading"
+    assert len(io.actions) == 1
+    ready = "support_refresh_btn" if picker else "auto_off"
+    screen[ready] = _make_match(ready, 70, 500)
+    assert engine.step().action == ("click:first_filtered_support_1" if picker else "click:auto_off")
+    assert len(io.actions) == 2
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("失 去 同 步，稍后将返回登录界面。", "pause:sync_lost"),
+    ("檢測到新的遊戲版本，請重新啟動遊戲進行資源更新", "pause:update_required"),
+    ("网络通信中，请稍候", "pause:network_timeout"),
+    ("确认", "pause:unknown_timeout"),
+    ("", "pause:unknown_timeout"),
+])
+def test_unknown_screen_deadline_is_bounded(tmp_path, monkeypatch, message, expected):
+    engine, io, clock = _make_engine(tmp_path, monkeypatch, lambda: {})
+    monkeypatch.setattr(engine.ocr, "recognize", lambda *a, **kw: message)
+    assert engine.step().action == "wait:transition"
+    clock.advance(46)
+    report = engine.step()
+    if expected == "pause:network_timeout":
+        assert report.action == "wait:network_loading"
+        clock.advance(45)
+        report = engine.step()
+    assert report.phase == RunPhase.PAUSED_ERROR
+    assert report.action == expected
+    assert len(list((tmp_path / "debug").glob("*.png"))) == 1
+    assert io.actions == []
+
+
+def test_window_unavailable_does_not_consume_unknown_timeout(tmp_path, monkeypatch):
+    engine, io, clock = _make_engine(tmp_path, monkeypatch, lambda: {})
+    assert engine.step().action == "wait:transition"
+    with monkeypatch.context() as patch:
+        def unavailable():
+            raise RuntimeError("minimized")
+        patch.setattr(io, "capture_client", unavailable)
+        assert engine.step().action == "wait:window_unavailable"
+        clock.advance(60)
+    assert engine.step().action == "wait:transition"
+    clock.advance(46)
+    assert engine.step().action == "pause:unknown_timeout"
+    assert io.actions == []
+
+
+def test_capture_blocked_times_out_without_saving_desktop(tmp_path, monkeypatch):
+    engine, io, clock = _make_engine(tmp_path, monkeypatch, lambda: {})
+
+    def blocked():
+        raise CaptureBlockedError("PrintWindow unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(io, "capture_client", blocked)
+        assert engine.step().action == "wait:capture_blocked"
+        clock.advance(40)
+    assert engine.step().action == "wait:transition"
+    monkeypatch.setattr(io, "capture_client", blocked)
+    clock.advance(7)
+    assert engine.step().action == "wait:capture_blocked"
+    clock.advance(46)
+    assert engine.step().action == "pause:capture_blocked"
+    assert not (tmp_path / "debug").exists()
+    assert io.actions == []
+
+
+def test_pause_log_includes_build_and_last_action(tmp_path, monkeypatch, caplog):
+    from morimens_autofarm import __version__
+
+    screen = {"start_battle_btn": _make_match("start_battle_btn", 1000, 600)}
+    engine, io, clock = _make_engine(tmp_path, monkeypatch, lambda: screen)
+
+    def advance(seconds):
+        screen.clear()
+        clock.advance(46)
+
+    monkeypatch.setattr("morimens_autofarm.state_machine.time.sleep", advance)
+    with caplog.at_level("INFO"):
+        stats = engine.run()
+    assert stats.pause_reason == "pause:unknown_timeout"
+    assert f"v{__version__} last=click:start_battle_btn" in caplog.messages[-1]
+    assert len(io.actions) == 1
 
 
 def test_state_machine_recognizes_qunxing_hub_via_ocr_without_template(tmp_path: Path, monkeypatch):

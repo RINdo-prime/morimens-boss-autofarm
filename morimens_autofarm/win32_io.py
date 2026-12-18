@@ -60,6 +60,10 @@ class EmergencyStopError(RuntimeError):
     """Raised when user triggers global F8 or corner emergency stop."""
 
 
+class CaptureBlockedError(RuntimeError):
+    """The game window exists but there is no reliable frame for recognition."""
+
+
 @dataclass(frozen=True)
 class WindowGeometry:
     hwnd: int
@@ -363,9 +367,12 @@ class Win32GameIO:
                 if img is not None and float(img.max()) > 0.0:
                     return img
 
+            # Desktop pixels can belong to another app covering the game.
+            if not self.is_foreground():
+                raise CaptureBlockedError("PrintWindow 无有效画面，请将游戏切到前台并保持窗口可见")
             img = self._capture_dc_rect(geom.hwnd, geom, via_print_window=False)
-            if img is None:
-                raise RuntimeError(f"Failed to capture window client area: {self.window_title}")
+            if img is None or not img.any() or not self.is_foreground():
+                raise CaptureBlockedError("游戏抓屏失败或画面全黑，请检查游戏窗口")
             return img
 
     def _to_absolute_virtual(self, sx: int, sy: int) -> tuple[int, int]:

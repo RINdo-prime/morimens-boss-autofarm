@@ -287,6 +287,29 @@ def detect_event_hub_title(
     return None
 
 
+def detect_blocking_notice(frame_rgb: np.ndarray, ocr: OCRBackend) -> str | None:
+    """Read the white text of known network and update notices, never a generic OK button."""
+    h, w = frame_rgb.shape[:2]
+
+    def read_band(left: float, top: float, right: float, bottom: float) -> str:
+        crop = frame_rgb[round(top * h):round(bottom * h), round(left * w):round(right * w)]
+        if not crop.size:
+            return ""
+        # Remove dim party cards and level labels underneath the translucent overlay.
+        band = Image.fromarray(crop).convert("L").point(lambda x: 255 if x > 165 else 0)
+        return "".join(ocr.recognize(band, lang="zh-Hans-CN").split())
+
+    body = read_band(0.21, 0.40, 0.79, 0.56)
+    if "失去同步" in body and any(s in body for s in ("返回登录", "返回登入", "返回登錄")):
+        return "sync_lost"
+    if any(s in body for s in ("游戏版本", "遊戲版本")) and any(s in body for s in ("资源更新", "資源更新")):
+        return "update_required"
+    status = read_band(0.40, 0.575, 0.60, 0.65)
+    if any(s in status for s in ("网络通信中", "網絡通信中", "網路通訊中", "網路通信中")):
+        return "network_loading"
+    return None
+
+
 def _normalize_numeric_text(text: str) -> str:
     cleaned = text.strip()
     trans = str.maketrans(
